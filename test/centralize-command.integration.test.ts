@@ -3,6 +3,8 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
+const CACHED_BEHIND = {state: 'behind', behindCount: 1, upstreamRef: 'origin/main'} as const
+
 afterEach(() => {
   vi.restoreAllMocks()
   vi.doUnmock('../src/lib/centralize/engine.js')
@@ -233,7 +235,9 @@ describe('centralize skills command', () => {
         sourceRepo: '/repo/vercel-labs/agent-skills',
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
+      inspectUpstreamStatus: vi.fn()
+        .mockResolvedValueOnce(CACHED_BEHIND)
+        .mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn().mockResolvedValue('Already up to date.'),
       runPublish: vi.fn(),
@@ -319,7 +323,7 @@ describe('centralize skills command', () => {
         sourceRepo,
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'no_upstream'}),
+      inspectUpstreamStatus: vi.fn().mockResolvedValueOnce(CACHED_BEHIND).mockResolvedValue({state: 'no_upstream'}),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
@@ -436,7 +440,7 @@ describe('centralize skills command', () => {
     }))
     vi.doMock('../src/lib/centralize/scripts.js', () => ({
       listCentralizedInstalls: vi.fn().mockResolvedValue(installs),
-      inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'no_upstream'}),
+      inspectUpstreamStatus: vi.fn().mockResolvedValue(CACHED_BEHIND),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
@@ -537,17 +541,19 @@ describe('centralize skills command', () => {
     }
   })
 
-  it('marks update-list entries behind cached upstream, checking each repo once without fetching', async () => {
+  it('only lists installs behind cached upstream without markers, checking each repo once without fetching', async () => {
     const installs = [
       {kind: 'bundle', mode: 'multi-skill-bundle-with-symlinks', name: 'alpha-bundle', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha-bundle'},
       {kind: 'standalone', mode: 'single-skill-direct-install', name: 'alpha', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha'},
       {kind: 'standalone', mode: 'single-skill-direct-install', name: 'gamma', prefix: '', sourceRepo: '/repo/gamma', installedRoot: '/central/gamma'},
-      {kind: 'standalone', mode: 'single-skill-direct-install', name: 'zeta', prefix: '', sourceRepo: '/repo/zeta', installedRoot: '/central/zeta'}
+      {kind: 'standalone', mode: 'single-skill-direct-install', name: 'zeta', prefix: '', sourceRepo: '/repo/zeta', installedRoot: '/central/zeta'},
+      {kind: 'standalone', mode: 'single-skill-direct-install', name: 'local', prefix: '', sourceRepo: '/repo/local', installedRoot: '/central/local'}
     ]
     const statusByRepo: Record<string, unknown> = {
       '/repo/alpha': {state: 'behind', behindCount: 2, upstreamRef: 'origin/main'},
       '/repo/gamma': {state: 'check_failed', message: 'offline'},
-      '/repo/zeta': {state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}
+      '/repo/zeta': {state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'},
+      '/repo/local': {state: 'no_upstream'}
     }
     let listedChoices: Array<{name: string}> = []
     const promptSelect = vi.fn()
@@ -591,13 +597,12 @@ describe('centralize skills command', () => {
     expect(inspectUpstreamStatus.mock.calls).toEqual([
       ['/repo/alpha', {fetch: false}],
       ['/repo/gamma', {fetch: false}],
-      ['/repo/zeta', {fetch: false}]
+      ['/repo/zeta', {fetch: false}],
+      ['/repo/local', {fetch: false}]
     ])
     expect(listedChoices.map(choice => choice.name)).toEqual([
-      '[Bundle] alpha-bundle prefix: "" /repo/alpha *',
-      '[Standalone] alpha prefix: "" /repo/alpha *',
-      '[Standalone] gamma prefix: "" /repo/gamma',
-      '[Standalone] zeta prefix: "" /repo/zeta'
+      '[Bundle] alpha-bundle prefix: "" /repo/alpha',
+      '[Standalone] alpha prefix: "" /repo/alpha'
     ])
   })
 
@@ -650,7 +655,7 @@ describe('centralize skills command', () => {
         sourceRepo: '/repo/vercel-labs/agent-skills',
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'check_failed', message: 'fetch failed'}),
+      inspectUpstreamStatus: vi.fn().mockResolvedValue(CACHED_BEHIND),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
@@ -739,7 +744,9 @@ describe('centralize skills command', () => {
         sourceRepo: '/repo/ui-ux-pro-max-skill',
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
+      inspectUpstreamStatus: vi.fn()
+        .mockResolvedValueOnce(CACHED_BEHIND)
+        .mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
@@ -828,7 +835,7 @@ describe('centralize skills command', () => {
         sourceRepo: join(sourceRepo, 'source'),
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'no_upstream'}),
+      inspectUpstreamStatus: vi.fn().mockResolvedValue(CACHED_BEHIND),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
@@ -888,7 +895,7 @@ describe('centralize skills command', () => {
         sourceRepo: '/repo/vercel-labs/agent-skills',
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn(),
+      inspectUpstreamStatus: vi.fn().mockResolvedValue(CACHED_BEHIND),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
