@@ -124,14 +124,12 @@ function formatCentralizedInstallChoice(input: {
   prefix: string
   sourceRepo: string
   configuredRepoRoots?: string[]
-  updateAvailable?: boolean
 }): string {
   const kindLabel = input.kind === 'bundle' ? pc.cyan('[Bundle]') : pc.yellow('[Standalone]')
   const nameLabel = pc.bold(input.name)
   const prefixLabel = `prefix: "${input.prefix || ''}"`
   const sourceRepoLabel = formatPathValue(getSourceRepoDisplayPath(input.sourceRepo, input.configuredRepoRoots))
-  const updateMarker = input.updateAvailable ? ' *' : ''
-  return `${kindLabel} ${nameLabel} ${pc.dim(prefixLabel)} ${sourceRepoLabel}${updateMarker}`
+  return `${kindLabel} ${nameLabel} ${pc.dim(prefixLabel)} ${sourceRepoLabel}`
 }
 
 function previewMatchesStoredConfig(
@@ -206,16 +204,23 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
   }
 
   const updateAvailableByRoot = await withSpinner('Checking local tracking branches', () => checkInstallUpdates(installs))
-  const orderedInstalls = [...installs].sort(compareCentralizedInstallChoices)
+  const updateCandidates = installs
+    .filter(install => updateAvailableByRoot.get(install.installedRoot))
+    .sort(compareCentralizedInstallChoices)
+  if (updateCandidates.length === 0) {
+    command.log(formatWarning('No updates were found in local tracking branches.'))
+    return false
+  }
+
   const selectedRoot = await promptSelect(
     'Which centralized install would you like to update?',
-    orderedInstalls.map(install => ({
-      name: formatCentralizedInstallChoice({...install, configuredRepoRoots, updateAvailable: updateAvailableByRoot.get(install.installedRoot)}),
+    updateCandidates.map(install => ({
+      name: formatCentralizedInstallChoice({...install, configuredRepoRoots}),
       value: install.installedRoot
     }))
   )
 
-  const selected = installs.find(install => install.installedRoot === selectedRoot)
+  const selected = updateCandidates.find(install => install.installedRoot === selectedRoot)
   if (!selected) return true
 
   const selectedInstall = {...selected, sourceRepo: await resolveInstallSourceRepo(selected)}
