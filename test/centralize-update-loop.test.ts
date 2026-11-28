@@ -27,6 +27,7 @@ async function runUpdateScenario(input: {
   proceed?: boolean
   dirtySource?: boolean
   noInstalls?: boolean
+  noUpdates?: boolean
   backAnswers: BackAnswer[]
 }) {
   const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-loop-'))
@@ -96,7 +97,10 @@ async function runUpdateScenario(input: {
       sourceRepo: '/repo/vercel-labs/agent-skills',
       installedRoot: installRoot
     }]),
-    inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
+    inspectUpstreamStatus: vi.fn(async (_repo: string, options?: {fetch?: boolean}) =>
+      options?.fetch === false && !input.noUpdates
+        ? {state: 'behind', behindCount: 1, upstreamRef: 'origin/main'}
+        : {state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
     parsePublishPreview: (output: string) => JSON.parse(output),
     pullLatest: vi.fn(),
     runPublish: vi.fn(),
@@ -190,6 +194,15 @@ describe('centralize update loop', () => {
 
     expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(1)
     expect(logs).toContain(getCancelMessage())
+  })
+
+  it('reports no available updates without opening the picker', async () => {
+    const {logs, promptSelect, promptConfirm, runRefresh} = await runUpdateScenario({noUpdates: true, backAnswers: []})
+
+    expect(logs).toContain('No updates were found in local tracking branches.')
+    expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(0)
+    expect(promptConfirm).not.toHaveBeenCalled()
+    expect(runRefresh).not.toHaveBeenCalled()
   })
 
   it('does not ask when there are no installs to list', async () => {
