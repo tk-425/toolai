@@ -1,7 +1,7 @@
 import {Command} from '@oclif/core'
 import {createSkillsAdapter} from '../../lib/adapters/skills.js'
 import {runLinkFlow} from '../../lib/link/engine.js'
-import {getCancelMessage, PromptCancelled, promptForMultiSelect, promptForOperation, promptForScope} from '../../lib/link/prompts.js'
+import {getCancelMessage, PromptCancelled, promptForAnotherSkill, promptForMultiSelect, promptForOperation, promptForScope} from '../../lib/link/prompts.js'
 
 export default class LinkSkills extends Command {
   static override description = 'Interactively manage skill symlinks'
@@ -12,6 +12,7 @@ export default class LinkSkills extends Command {
         adapter: createSkillsAdapter(this.log.bind(this)),
         promptForScope,
         promptForOperation,
+        promptForAnother: promptForAnotherSkill,
         promptForMultiSelect,
         render: items => {
           for (const item of items) this.log(item)

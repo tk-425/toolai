@@ -1,4 +1,4 @@
-import {checkbox, select} from '@inquirer/prompts'
+import {checkbox, confirm, select} from '@inquirer/prompts'
 import type {Operation, Scope} from './types.js'
 import {formatExitMessage} from './theme.js'
 
@@ -46,6 +46,18 @@ export async function promptForOperation(): Promise<Operation> {
         {name: 'Add', value: 'add'},
         {name: 'Remove', value: 'remove'}
       ]
+    })
+  } catch (error) {
+    if (isPromptCancel(error)) throw new PromptCancelled()
+    throw error
+  }
+}
+
+export async function promptForAnotherSkill(scope: Scope, operation: Operation): Promise<boolean> {
+  try {
+    return await confirm({
+      message: `Do you want to ${operation} another skill from toolai link skills option (${scope})?`,
+      default: false
     })
   } catch (error) {
     if (isPromptCancel(error)) throw new PromptCancelled()
