@@ -189,11 +189,12 @@ async function selectPrefix(command: Command, suggestedPrefix: string): Promise<
   return undefined
 }
 
-async function runUpdateFlow(command: Command): Promise<void> {
+// Resolves false only when there was no install list to show, so the loop has nothing to return to.
+async function runUpdateFlow(command: Command): Promise<boolean> {
   const installs = await withSpinner('Discovering centralized installs', () => listCentralizedInstalls())
   if (installs.length === 0) {
     command.log(formatWarning('No centralized installs were found.'))
-    return
+    return false
   }
 
   let configuredRepoRoots: string[] = []
@@ -215,21 +216,21 @@ async function runUpdateFlow(command: Command): Promise<void> {
   )
 
   const selected = installs.find(install => install.installedRoot === selectedRoot)
-  if (!selected) return
+  if (!selected) return true
 
   const selectedInstall = {...selected, sourceRepo: await resolveInstallSourceRepo(selected)}
 
   const sourceInspection = await withSpinner('Inspecting source repo', () => inspectRepo(selectedInstall.sourceRepo)).catch(() => undefined)
   if (sourceInspection?.isGitRepo && sourceInspection.hasWorkingTreeChanges) {
     command.log(formatWarning('Source repo has local changes. Clean the repo before updating centralized skills.'))
-    return
+    return true
   }
 
   const storedConfig = await readStoredCentralizeConfig(selected.installedRoot).catch(() => null)
   const usesLegacyRefreshCompat = Boolean(storedConfig && !storedConfig.mode && storedConfig.installType)
   if (!storedConfig) {
     command.log(formatWarning('Could not load the stored centralized install config.'))
-    return
+    return true
   }
 
   if (sourceInspection?.isGitRepo) {
@@ -243,7 +244,7 @@ async function runUpdateFlow(command: Command): Promise<void> {
       command.log(formatFieldValue(`Remote updates are available (${upstreamStatus.behindCount} commit${upstreamStatus.behindCount === 1 ? '' : 's'} behind).`))
 
       const shouldPull = await promptConfirm('Pull latest changes from the source repo before previewing centralized changes?')
-      if (!shouldPull) return
+      if (!shouldPull) return true
 
       const pullOutput = await withSpinner('Pulling latest source changes', () => pullLatest(selectedInstall.sourceRepo))
       if (pullOutput) command.log(pullOutput)
@@ -256,7 +257,7 @@ async function runUpdateFlow(command: Command): Promise<void> {
   const finalPreview = await withSpinner('Previewing centralized changes', () => buildCentralizedPreview({selected: selectedInstall, storedConfig, usesLegacyRefreshCompat}))
   if (!finalPreview) {
     command.log(formatWarning('Could not summarize the centralized preview.'))
-    return
+    return true
   }
 
   const storedInstalledSkills = storedConfig.installedSkills ?? storedConfig.skills ?? []
@@ -266,11 +267,11 @@ async function runUpdateFlow(command: Command): Promise<void> {
 
   if (diff.added.length === 0 && diff.removed.length === 0 && contentChangedSkills.length === 0) {
     command.log(formatSuccess('Source repo checked. Centralized install unchanged.'))
-    return
+    return true
   }
 
   const proceed = await promptConfirm('Proceed with update?')
-  if (!proceed) return
+  if (!proceed) return true
 
   if (usesLegacyRefreshCompat) {
     await withSpinner('Publishing centralized changes', () => runPublish(
@@ -290,6 +291,14 @@ async function runUpdateFlow(command: Command): Promise<void> {
       ? formatSuccess('Centralized copy matches local source repo.')
       : formatWarning(`Centralized copy does not match local source repo: ${verification.failures.join(', ')}`)
   )
+  return true
+}
+
+async function runUpdateLoop(command: Command): Promise<void> {
+  while (await runUpdateFlow(command)) {
+    const again = await promptConfirm('Would you like to go back to the list again?', false)
+    if (!again) return
+  }
 }
 
 async function runAddFlow(command: Command): Promise<void> {
@@ -487,7 +496,7 @@ export default class CentralizeSkills extends Command {
       } else if (mode === 'remove') {
         await runRemoveFlow(this)
       } else {
-        await runUpdateFlow(this)
+        await runUpdateLoop(this)
       }
     } catch (error) {
       if (error instanceof PromptCancelled) {
