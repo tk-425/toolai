@@ -105,18 +105,33 @@ function compareCentralizedInstallChoices(a: CentralizedInstall, b: CentralizedI
   return kindOrder(a.kind) - kindOrder(b.kind) || a.name.localeCompare(b.name)
 }
 
+function resolveInstallSourceRepo(install: CentralizedInstall): Promise<string> {
+  return resolveCentralizedSourceRepo(install.installedRoot).catch(() => resolvePath(install.sourceRepo))
+}
+
+// Keyed by installedRoot. Each distinct source repo is fetched once.
+async function checkInstallUpdates(installs: CentralizedInstall[]): Promise<Map<string, boolean>> {
+  const sourceRepos = await Promise.all(installs.map(resolveInstallSourceRepo))
+  const repos = [...new Set(sourceRepos)]
+  const statuses = await Promise.all(repos.map(repo => inspectUpstreamStatus(repo)))
+  const behindByRepo = new Map(repos.map((repo, index) => [repo, statuses[index]?.state === 'behind']))
+  return new Map(installs.map((install, index) => [install.installedRoot, behindByRepo.get(sourceRepos[index]) ?? false]))
+}
+
 function formatCentralizedInstallChoice(input: {
   kind: 'bundle' | 'standalone'
   name: string
   prefix: string
   sourceRepo: string
   configuredRepoRoots?: string[]
+  updateAvailable?: boolean
 }): string {
   const kindLabel = input.kind === 'bundle' ? pc.cyan('[Bundle]') : pc.yellow('[Standalone]')
   const nameLabel = pc.bold(input.name)
   const prefixLabel = `prefix: "${input.prefix || ''}"`
   const sourceRepoLabel = formatPathValue(getSourceRepoDisplayPath(input.sourceRepo, input.configuredRepoRoots))
-  return `${kindLabel} ${nameLabel} ${pc.dim(prefixLabel)} ${sourceRepoLabel}`
+  const updateMarker = input.updateAvailable ? ' *' : ''
+  return `${kindLabel} ${nameLabel} ${pc.dim(prefixLabel)} ${sourceRepoLabel}${updateMarker}`
 }
 
 function previewMatchesStoredConfig(
@@ -189,11 +204,12 @@ async function runUpdateFlow(command: Command): Promise<void> {
     if (!(error instanceof ToolaiConfigError)) throw error
   }
 
+  const updateAvailableByRoot = await withSpinner('Checking skill repo updates', () => checkInstallUpdates(installs))
   const orderedInstalls = [...installs].sort(compareCentralizedInstallChoices)
   const selectedRoot = await promptSelect(
     'Which centralized install would you like to update?',
     orderedInstalls.map(install => ({
-      name: formatCentralizedInstallChoice({...install, configuredRepoRoots}),
+      name: formatCentralizedInstallChoice({...install, configuredRepoRoots, updateAvailable: updateAvailableByRoot.get(install.installedRoot)}),
       value: install.installedRoot
     }))
   )
@@ -201,8 +217,7 @@ async function runUpdateFlow(command: Command): Promise<void> {
   const selected = installs.find(install => install.installedRoot === selectedRoot)
   if (!selected) return
 
-  const resolvedSourceRepo = await resolveCentralizedSourceRepo(selected.installedRoot).catch(() => resolvePath(selected.sourceRepo))
-  const selectedInstall = {...selected, sourceRepo: resolvedSourceRepo}
+  const selectedInstall = {...selected, sourceRepo: await resolveInstallSourceRepo(selected)}
 
   const sourceInspection = await withSpinner('Inspecting source repo', () => inspectRepo(selectedInstall.sourceRepo)).catch(() => undefined)
   if (sourceInspection?.isGitRepo && sourceInspection.hasWorkingTreeChanges) {

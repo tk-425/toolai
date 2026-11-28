@@ -475,6 +475,66 @@ describe('centralize skills command', () => {
     }
   })
 
+  it('marks update-list entries whose source repo is behind upstream, checking each repo once', async () => {
+    const installs = [
+      {kind: 'bundle', mode: 'multi-skill-bundle-with-symlinks', name: 'alpha-bundle', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha-bundle'},
+      {kind: 'standalone', mode: 'single-skill-direct-install', name: 'alpha', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha'},
+      {kind: 'standalone', mode: 'single-skill-direct-install', name: 'gamma', prefix: '', sourceRepo: '/repo/gamma', installedRoot: '/central/gamma'},
+      {kind: 'standalone', mode: 'single-skill-direct-install', name: 'zeta', prefix: '', sourceRepo: '/repo/zeta', installedRoot: '/central/zeta'}
+    ]
+    const statusByRepo: Record<string, unknown> = {
+      '/repo/alpha': {state: 'behind', behindCount: 2, upstreamRef: 'origin/main'},
+      '/repo/gamma': {state: 'check_failed', message: 'offline'},
+      '/repo/zeta': {state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}
+    }
+    let listedChoices: Array<{name: string}> = []
+    const promptSelect = vi.fn()
+      .mockResolvedValueOnce('update')
+      .mockImplementationOnce(async (_message: string, choices: Array<{name: string}>) => {
+        listedChoices = choices
+        throw new Error('stop after list')
+      })
+    const inspectUpstreamStatus = vi.fn(async (repo: string) => statusByRepo[repo])
+
+    vi.doMock('../src/lib/centralize/prompts.js', () => ({
+      promptSelect,
+      promptConfirm: vi.fn(),
+      promptInput: vi.fn(),
+      buildModeChoices: vi.fn(),
+      buildRepoSelectionChoices: vi.fn()
+    }))
+    vi.doMock('../src/lib/centralize/scripts.js', () => ({
+      listCentralizedInstalls: vi.fn().mockResolvedValue(installs),
+      inspectUpstreamStatus,
+      parsePublishPreview: (output: string) => JSON.parse(output),
+      pullLatest: vi.fn(),
+      runPublish: vi.fn(),
+      runRefresh: vi.fn()
+    }))
+    vi.doMock('../src/lib/centralize/engine.js', async () => {
+      const actual = await vi.importActual<typeof import('../src/lib/centralize/engine.js')>('../src/lib/centralize/engine.js')
+      return {...actual, resolveCentralizedSourceRepo: vi.fn(async (installedRoot: string) => installs.find(install => install.installedRoot === installedRoot)?.sourceRepo)}
+    })
+    vi.doMock('../src/lib/centralize/inspect.js', async () => {
+      const actual = await vi.importActual<typeof import('../src/lib/centralize/inspect.js')>('../src/lib/centralize/inspect.js')
+      return {...actual, inspectRepo: vi.fn().mockResolvedValue({isGitRepo: false, hasWorkingTreeChanges: false})}
+    })
+
+    const commandModule = await import('../src/commands/centralize/skills.js')
+    const command = new commandModule.default([], {} as never)
+    vi.spyOn(command, 'log').mockImplementation(() => undefined)
+
+    await expect(command.run()).rejects.toThrow('stop after list')
+
+    expect(inspectUpstreamStatus).toHaveBeenCalledTimes(3)
+    expect(listedChoices.map(choice => choice.name)).toEqual([
+      '[Bundle] alpha-bundle prefix: "" /repo/alpha *',
+      '[Standalone] alpha prefix: "" /repo/alpha *',
+      '[Standalone] gamma prefix: "" /repo/gamma',
+      '[Standalone] zeta prefix: "" /repo/zeta'
+    ])
+  })
+
   it('prompts to update when skill contents changed without skill name changes', async () => {
     const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-content-change-'))
     const installRoot = join(root, 'agent-skills')
