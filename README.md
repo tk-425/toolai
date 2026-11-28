@@ -181,8 +181,8 @@ Three modes:
 7. Publish with post-publish verification
 
 **Update existing** — walks through:
-1. Select a previously centralized install
-2. Compare current state against source repo
+1. Select a previously centralized install. An `*` means its source repo is behind its locally recorded upstream; the picker does not fetch.
+2. Fetch and check upstream for the selected source repo only.
 3. Optionally pull latest from source
 4. Preview diff (added/removed skills)
 5. Apply update with verification

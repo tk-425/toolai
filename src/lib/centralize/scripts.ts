@@ -74,11 +74,11 @@ export async function pullLatest(repoPath: string): Promise<string> {
   const {execFile} = await import('node:child_process')
   const {promisify} = await import('node:util')
   const execFileAsync = promisify(execFile)
-  const {stdout} = await execFileAsync('git', ['-C', repoPath, 'pull'])
+  const {stdout} = await execFileAsync('git', ['-C', repoPath, 'pull', '--no-stat'])
   return stdout.trim()
 }
 
-export async function inspectUpstreamStatus(repoPath: string): Promise<UpstreamStatus> {
+export async function inspectUpstreamStatus(repoPath: string, options: {fetch?: boolean} = {}): Promise<UpstreamStatus> {
   const {execFile} = await import('node:child_process')
   const {promisify} = await import('node:util')
   const execFileAsync = promisify(execFile)
@@ -89,7 +89,7 @@ export async function inspectUpstreamStatus(repoPath: string): Promise<UpstreamS
     if (!upstreamRef) return {state: 'no_upstream'}
 
     try {
-      await execFileAsync('git', ['-C', repoPath, 'fetch'])
+      if (options.fetch !== false) await execFileAsync('git', ['-C', repoPath, 'fetch'])
       const {stdout: countStdout} = await execFileAsync('git', ['-C', repoPath, 'rev-list', '--left-right', '--count', `HEAD...${upstreamRef}`])
       const [aheadRaw, behindRaw] = countStdout.trim().split('\t')
       const behindCount = Number(behindRaw ?? '0')
