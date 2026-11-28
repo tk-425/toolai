@@ -36,6 +36,43 @@ describe('centralize scripts', () => {
     }
   })
 
+  it('completes a fast-forward whose diffstat exceeds the stdout buffer', async () => {
+    const {execFileSync} = await import('node:child_process')
+    const {mkdtemp, rm} = await import('node:fs/promises')
+    const {join} = await import('node:path')
+    const {tmpdir} = await import('node:os')
+    const {pullLatest} = await import('../src/lib/centralize/scripts.js')
+    const root = await mkdtemp(join(tmpdir(), 'toolai-large-pull-'))
+    const upstream = join(root, 'upstream')
+    const git = (args: string[], input?: string) => execFileSync('git', args, {
+      input,
+      stdio: 'pipe',
+      encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
+      env: {...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file'}
+    })
+    const identity = 'committer Toolai Test <test@example.invalid> 1700000000 +0000\n'
+
+    try {
+      git(['init', '--bare', '--initial-branch=main', '--template=', upstream])
+      git(['-C', upstream, 'fast-import'], `commit refs/heads/main\n${identity}data 7\ninitial\n\ndone\n`)
+      const local = join(root, 'local')
+      git(['clone', '--quiet', '--template=', upstream, local])
+      git(['-C', local, 'config', 'merge.stat', 'true'])
+      git(['-C', local, 'config', 'pull.rebase', 'false'])
+
+      const entries = Array.from({length: 7_500}, (_, index) => `M 100644 :1 ${'x'.repeat(170)}-${index}\n`).join('')
+      git(['-C', upstream, 'fast-import'], `blob\nmark :1\ndata 1\nx\ncommit refs/heads/main\n${identity}data 4\nbulk\nfrom refs/heads/main^0\n${entries}\ndone\n`)
+      const diffstat = git(['-C', upstream, 'diff', '--stat', '--summary', 'HEAD^', 'HEAD'])
+      expect(Buffer.byteLength(diffstat)).toBeGreaterThan(1024 * 1024)
+
+      await expect(pullLatest(local)).resolves.toContain('Fast-forward')
+      expect(git(['-C', local, 'rev-parse', 'HEAD'])).toBe(git(['-C', upstream, 'rev-parse', 'HEAD']))
+    } finally {
+      await rm(root, {recursive: true, force: true})
+    }
+  }, 30_000)
+
   it('builds the dry-run refresh command', async () => {
     const {buildRefreshArgs} = await import('../src/lib/centralize/scripts.js')
 

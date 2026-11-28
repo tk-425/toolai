@@ -109,11 +109,11 @@ function resolveInstallSourceRepo(install: CentralizedInstall): Promise<string> 
   return resolveCentralizedSourceRepo(install.installedRoot).catch(() => resolvePath(install.sourceRepo))
 }
 
-// Keyed by installedRoot. Each distinct source repo is fetched once.
+// Keep the picker local; fetch and recover the source path only after selection.
 async function checkInstallUpdates(installs: CentralizedInstall[]): Promise<Map<string, boolean>> {
-  const sourceRepos = await Promise.all(installs.map(resolveInstallSourceRepo))
+  const sourceRepos = installs.map(install => resolvePath(install.sourceRepo))
   const repos = [...new Set(sourceRepos)]
-  const statuses = await Promise.all(repos.map(repo => inspectUpstreamStatus(repo)))
+  const statuses = await Promise.all(repos.map(repo => inspectUpstreamStatus(repo, {fetch: false})))
   const behindByRepo = new Map(repos.map((repo, index) => [repo, statuses[index]?.state === 'behind']))
   return new Map(installs.map((install, index) => [install.installedRoot, behindByRepo.get(sourceRepos[index]) ?? false]))
 }
@@ -204,7 +204,7 @@ async function runUpdateFlow(command: Command): Promise<void> {
     if (!(error instanceof ToolaiConfigError)) throw error
   }
 
-  const updateAvailableByRoot = await withSpinner('Checking skill repo updates', () => checkInstallUpdates(installs))
+  const updateAvailableByRoot = await withSpinner('Checking local tracking branches', () => checkInstallUpdates(installs))
   const orderedInstalls = [...installs].sort(compareCentralizedInstallChoices)
   const selectedRoot = await promptSelect(
     'Which centralized install would you like to update?',
