@@ -168,9 +168,10 @@ describe('centralize skills command', () => {
 
       await command.run()
 
-      expect(promptConfirm).toHaveBeenCalledTimes(2)
+      expect(promptConfirm).toHaveBeenCalledTimes(3)
       expect(promptConfirm).toHaveBeenNthCalledWith(1, 'Pull latest changes from the source repo before previewing centralized changes?')
       expect(promptConfirm).toHaveBeenNthCalledWith(2, 'Proceed with update?')
+      expect(promptConfirm).toHaveBeenNthCalledWith(3, 'Would you like to go back to the list again?', false)
       expect(spinnerEvents.indexOf('cleanup:Checking source repo updates')).toBeLessThan(spinnerEvents.indexOf('start:Pulling latest source changes'))
       expect(spinnerEvents.indexOf('cleanup:Pulling latest source changes')).toBeLessThan(spinnerEvents.indexOf('start:Previewing centralized changes'))
       expect(spinnerEvents.indexOf('cleanup:Previewing centralized changes')).toBeLessThan(spinnerEvents.indexOf('start:Refreshing centralized changes'))
@@ -204,7 +205,7 @@ describe('centralize skills command', () => {
     const promptSelect = vi.fn()
       .mockResolvedValueOnce('update')
       .mockResolvedValueOnce(installRoot)
-    const promptConfirm = vi.fn().mockResolvedValueOnce(true)
+    const promptConfirm = vi.fn().mockResolvedValueOnce(false)
     const runRefresh = vi.fn().mockResolvedValueOnce(JSON.stringify({
       mode: 'multi-skill-bundle-with-symlinks',
       dryRun: true,
@@ -254,7 +255,8 @@ describe('centralize skills command', () => {
       await command.run()
 
       expect(runRefresh).toHaveBeenCalledTimes(1)
-      expect(promptConfirm).not.toHaveBeenCalled()
+      expect(promptConfirm).toHaveBeenCalledTimes(1)
+      expect(promptConfirm).toHaveBeenCalledWith('Would you like to go back to the list again?', false)
       expect(log).toHaveBeenCalledWith(expect.stringContaining('Source repo is already up to date with remote'))
       expect(log).toHaveBeenCalledWith(expect.stringContaining('Centralized install unchanged'))
       expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Already up to date.'))
