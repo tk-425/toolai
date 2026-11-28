@@ -57,6 +57,64 @@ describe('runLinkFlow', () => {
     expect(events).toEqual(['discover', 'targets', 'apply', 'render'])
   })
 
+  it.each([
+    ['project', 'add'],
+    ['project', 'remove'],
+    ['global', 'add'],
+    ['global', 'remove']
+  ] as const)('offers another %s %s after applying and rendering each selection', async (scope, operation) => {
+    const events: string[] = []
+    const first = ['alpha']
+    const second = ['beta']
+    const promptForScope = vi.fn(async () => scope)
+    const promptForOperation = vi.fn(async () => operation)
+    const promptForAnother = vi.fn(async () => {
+      events.push('follow-up')
+      return events.filter(event => event === 'follow-up').length === 1
+    })
+    const promptForMultiSelect = vi.fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(['Codex'])
+      .mockResolvedValueOnce(second)
+      .mockResolvedValueOnce(['Claude'])
+    const discoverItems = vi.fn()
+      .mockResolvedValueOnce([{name: 'alpha', marker: '[ ]', kind: 'item'}])
+      .mockResolvedValueOnce([{name: 'beta', marker: '[ ]', kind: 'item'}])
+    const apply = vi.fn(async (_scope: typeof scope, _operation: typeof operation, items: string[], targets: string[]) => {
+      events.push(`apply ${items[0]} to ${targets[0]}`)
+      return [`${items[0]} applied`]
+    })
+
+    const results = await runLinkFlow({
+      adapter: {
+        discoverItems,
+        async discoverTargets() {
+          return [
+            {name: 'Codex', path: '.codex/skills', marker: '[ ]'},
+            {name: 'Claude', path: '.claude/skills', marker: '[ ]'}
+          ]
+        },
+        apply
+      },
+      promptForScope,
+      promptForOperation,
+      promptForAnother,
+      promptForMultiSelect,
+      render: () => events.push('render')
+    })
+
+    expect(promptForScope).toHaveBeenCalledTimes(1)
+    expect(promptForOperation).toHaveBeenCalledTimes(1)
+    expect(discoverItems.mock.calls).toEqual([[scope, operation], [scope, operation]])
+    expect(promptForMultiSelect.mock.calls.map(([message]) => message)).toEqual([
+      'Select items', 'Select targets', 'Select items', 'Select targets'
+    ])
+    expect(apply.mock.calls).toEqual([[scope, operation, first, ['Codex']], [scope, operation, second, ['Claude']]])
+    expect(promptForAnother.mock.calls).toEqual([[scope, operation], [scope, operation]])
+    expect(events).toEqual(['apply alpha to Codex', 'render', 'follow-up', 'apply beta to Claude', 'render', 'follow-up'])
+    expect(results).toEqual(['alpha applied', 'beta applied'])
+  })
+
   it('disables fully linked items only in add mode', async () => {
     const addPrompt = vi.fn()
       .mockResolvedValueOnce(['expo'])
@@ -104,9 +162,10 @@ describe('runLinkFlow', () => {
     )
   })
 
-  it('renders a message and skips apply when no targets are available', async () => {
+  it('renders a message without applying or offering a follow-up when no targets are available', async () => {
     const promptForMultiSelect = vi.fn()
       .mockResolvedValueOnce(['expo'])
+    const promptForAnother = vi.fn()
     const render = vi.fn()
 
     const result = await runLinkFlow({
@@ -124,10 +183,12 @@ describe('runLinkFlow', () => {
       promptForScope: async () => 'project',
       promptForOperation: async () => 'add',
       promptForMultiSelect,
+      promptForAnother,
       render
     })
 
     expect(result).toEqual([])
+    expect(promptForAnother).not.toHaveBeenCalled()
     expect(promptForMultiSelect).toHaveBeenCalledTimes(1)
     expect(render).toHaveBeenCalledWith([
       'No targets available for the selected scope. If you chose project scope, run this command from the project root or choose global.'
