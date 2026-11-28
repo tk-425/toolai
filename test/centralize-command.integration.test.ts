@@ -475,7 +475,67 @@ describe('centralize skills command', () => {
     }
   })
 
-  it('marks update-list entries whose source repo is behind upstream, checking each repo once', async () => {
+  it('opens the update picker without waiting for an upstream fetch', async () => {
+    const {promisify} = await import('node:util')
+    const repo = '/repo/orca'
+    const install = {
+      kind: 'standalone', mode: 'single-skill-direct-install', name: 'orca', prefix: '', sourceRepo: repo, installedRoot: '/central/orca'
+    }
+    let reportFirst!: (event: 'picker' | 'fetch') => void
+    let releaseFetch!: () => void
+    const first = new Promise<'picker' | 'fetch'>(resolve => { reportFirst = resolve })
+    const fetch = new Promise<void>(resolve => { releaseFetch = resolve })
+    const stopAtPicker = new Error('stop after picker opens')
+    const promptSelect = vi.fn().mockResolvedValueOnce('update').mockImplementationOnce(async () => {
+      reportFirst('picker')
+      throw stopAtPicker
+    })
+
+    vi.doMock('node:child_process', async () => ({
+      ...await vi.importActual<typeof import('node:child_process')>('node:child_process'),
+      execFile: Object.assign(vi.fn(), {
+        [promisify.custom]: async (_file: string, args: string[]) => {
+          if (args.includes('fetch')) {
+            reportFirst('fetch')
+            await fetch
+          }
+          return {stdout: args.includes('rev-parse') ? 'origin/main\n' : '0\t1\n', stderr: ''}
+        }
+      })
+    }))
+    vi.doMock('../src/lib/centralize/prompts.js', () => ({promptSelect, buildModeChoices: vi.fn()}))
+    vi.doMock('../src/lib/centralize/scripts.js', async () => ({
+      ...await vi.importActual<typeof import('../src/lib/centralize/scripts.js')>('../src/lib/centralize/scripts.js'),
+      listCentralizedInstalls: vi.fn().mockResolvedValue([install])
+    }))
+    vi.doMock('../src/lib/centralize/engine.js', async () => ({
+      ...await vi.importActual<typeof import('../src/lib/centralize/engine.js')>('../src/lib/centralize/engine.js'),
+      resolveCentralizedSourceRepo: vi.fn().mockResolvedValue(repo)
+    }))
+    vi.doMock('../src/lib/config/toolai-config.js', async () => ({
+      ...await vi.importActual<typeof import('../src/lib/config/toolai-config.js')>('../src/lib/config/toolai-config.js'),
+      getConfiguredCentralizeRepoRoots: vi.fn().mockResolvedValue(['/repo'])
+    }))
+
+    try {
+      const {default: CentralizeSkills} = await import('../src/commands/centralize/skills.js')
+      const command = new CentralizeSkills([], {} as never)
+      vi.spyOn(command, 'log').mockImplementation(() => undefined)
+      const run = command.run().then(() => undefined, (error: unknown) => error)
+      const firstEvent = await Promise.race([first, run])
+      releaseFetch()
+      expect(await run).toBe(stopAtPicker)
+      expect(firstEvent).toBe('picker')
+    } finally {
+      releaseFetch()
+      vi.doUnmock('node:child_process')
+      vi.doUnmock('../src/lib/centralize/prompts.js')
+      vi.doUnmock('../src/lib/centralize/scripts.js')
+      vi.doUnmock('../src/lib/config/toolai-config.js')
+    }
+  })
+
+  it('marks update-list entries behind cached upstream, checking each repo once without fetching', async () => {
     const installs = [
       {kind: 'bundle', mode: 'multi-skill-bundle-with-symlinks', name: 'alpha-bundle', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha-bundle'},
       {kind: 'standalone', mode: 'single-skill-direct-install', name: 'alpha', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha'},
@@ -526,7 +586,11 @@ describe('centralize skills command', () => {
 
     await expect(command.run()).rejects.toThrow('stop after list')
 
-    expect(inspectUpstreamStatus).toHaveBeenCalledTimes(3)
+    expect(inspectUpstreamStatus.mock.calls).toEqual([
+      ['/repo/alpha', {fetch: false}],
+      ['/repo/gamma', {fetch: false}],
+      ['/repo/zeta', {fetch: false}]
+    ])
     expect(listedChoices.map(choice => choice.name)).toEqual([
       '[Bundle] alpha-bundle prefix: "" /repo/alpha *',
       '[Standalone] alpha prefix: "" /repo/alpha *',
