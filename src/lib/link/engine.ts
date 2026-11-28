@@ -6,6 +6,7 @@ interface RunLinkFlowOptions {
   adapter: LinkFlowAdapter
   promptForScope: () => Promise<Scope>
   promptForOperation: () => Promise<Operation>
+  promptForAnother?: (scope: Scope, operation: Operation) => Promise<boolean>
   promptForMultiSelect: (
     message: string,
     choices: Array<{name: string; value: string; description?: string; disabled?: boolean | string}>
@@ -16,6 +17,16 @@ interface RunLinkFlowOptions {
 export async function runLinkFlow(options: RunLinkFlowOptions): Promise<string[]> {
   const scope = await options.promptForScope()
   const operation = await options.promptForOperation()
+  const results: string[] = []
+
+  while (true) {
+    const summary = await applyLinkSelection(options, scope, operation)
+    results.push(...summary)
+    if (summary.length === 0 || !await options.promptForAnother?.(scope, operation)) return results
+  }
+}
+
+async function applyLinkSelection(options: RunLinkFlowOptions, scope: Scope, operation: Operation): Promise<string[]> {
   const items = await options.adapter.discoverItems(scope, operation)
   if (items.length === 0) {
     options.render([
