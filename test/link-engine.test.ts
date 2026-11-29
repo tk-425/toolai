@@ -1,7 +1,88 @@
 import {describe, expect, it, vi} from 'vitest'
 import {runLinkFlow} from '../src/lib/link/engine.js'
+import {LINK_BACK} from '../src/lib/link/prompts.js'
+import type {DiscoveredItem, Operation, Scope} from '../src/lib/link/types.js'
 
 describe('runLinkFlow', () => {
+  it('backs through bundle pickers and invalidates later answers when the selection changes', async () => {
+    const promptForMultiSelect = vi.fn()
+      .mockResolvedValueOnce(['bundle-1', 'bundle-2'])
+      .mockResolvedValueOnce(['one'])
+      .mockResolvedValueOnce(['two'])
+      .mockRejectedValueOnce(LINK_BACK)
+      .mockRejectedValueOnce(LINK_BACK)
+      .mockResolvedValueOnce(['three'])
+      .mockResolvedValueOnce(['two'])
+      .mockResolvedValueOnce(['Codex'])
+    const discoverItems = vi.fn(async (): Promise<DiscoveredItem[]> => [
+      {name: 'bundle-1', marker: '[ ]', kind: 'bundle', members: ['one', 'three']},
+      {name: 'bundle-2', marker: '[ ]', kind: 'bundle', members: ['two']}
+    ])
+    const discoverTargets = vi.fn(async () => [{name: 'Codex', marker: '[ ]' as const, path: '.codex/skills'}])
+    const apply = vi.fn(async () => [])
+
+    await runLinkFlow({
+      adapter: {
+        discoverItems,
+        discoverTargets,
+        apply
+      },
+      promptForScope: async () => 'project',
+      promptForOperation: async () => 'add',
+      promptForMultiSelect,
+      render: vi.fn()
+    })
+
+    expect(promptForMultiSelect.mock.calls.map(([message, , previous]) => [message, previous])).toEqual([
+      ['Select items', undefined],
+      ['Select members from bundle-1', undefined],
+      ['Select members from bundle-2', undefined],
+      ['Select targets', undefined],
+      ['Select members from bundle-2', ['two']],
+      ['Select members from bundle-1', ['one']],
+      ['Select members from bundle-2', undefined],
+      ['Select targets', undefined]
+    ])
+    expect(discoverItems).toHaveBeenCalledTimes(1)
+    expect(discoverTargets.mock.calls).toEqual([
+      ['project', 'add', ['one', 'two']],
+      ['project', 'add', ['three', 'two']]
+    ])
+    expect(apply.mock.calls).toEqual([['project', 'add', ['three', 'two'], ['Codex']]])
+  })
+
+  it('restores scope and invalidates its downstream discovery when scope changes', async () => {
+    const promptForScope = vi.fn<(previous?: Scope) => Promise<Scope>>()
+      .mockResolvedValueOnce('project')
+      .mockResolvedValueOnce('global')
+    const promptForOperation = vi.fn<(previous?: Operation) => Promise<Operation>>()
+      .mockResolvedValueOnce('add')
+      .mockRejectedValueOnce(LINK_BACK)
+      .mockResolvedValueOnce('remove')
+    const promptForMultiSelect = vi.fn()
+      .mockRejectedValueOnce(LINK_BACK)
+      .mockResolvedValueOnce(['global-item'])
+      .mockResolvedValueOnce(['Codex'])
+    const discoverItems = vi.fn(async (scope: string) => [{name: `${scope}-item`, marker: '[ ]' as const}])
+    const apply = vi.fn(async () => [])
+
+    await runLinkFlow({
+      adapter: {
+        discoverItems,
+        discoverTargets: async () => [{name: 'Codex', path: '.codex/agents', marker: '[ ]'}],
+        apply
+      },
+      promptForScope,
+      promptForOperation,
+      promptForMultiSelect,
+      render: vi.fn()
+    })
+
+    expect(promptForScope.mock.calls).toEqual([[], ['project']])
+    expect(promptForOperation.mock.calls).toEqual([[], ['add'], []])
+    expect(discoverItems.mock.calls).toEqual([['project', 'add'], ['global', 'remove']])
+    expect(apply.mock.calls).toEqual([['global', 'remove', ['global-item'], ['Codex']]])
+  })
   it('uses checkbox prompts for item and target selection', async () => {
     const events: string[] = []
     const promptForMultiSelect = vi.fn()
