@@ -212,14 +212,15 @@ describe('centralize refresh from local source', () => {
     expect(promptConfirm).not.toHaveBeenCalled()
   })
 
-  it('reports an unchanged install without asking to apply', async () => {
-    const {logsAtBack, installRoot, promptConfirm, runRefresh} = await runInstallScenario({
-      mode: 'refresh', previewSkills: ['vercel-a'], backAnswers: []
+  it('reports an unchanged install and says goodbye when the back prompt is declined', async () => {
+    const {logs, logsAtBack, installRoot, promptConfirm, runRefresh} = await runInstallScenario({
+      mode: 'refresh', previewSkills: ['vercel-a'], backAnswers: [false]
     })
 
     expect(logsAtBack[0]?.slice(-2)).toEqual(['Source repo checked. Centralized install unchanged.', ''])
     expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(BACK_PROMPT, false)
     expect(runRefresh).toHaveBeenCalledExactlyOnceWith(installRoot, true)
+    expect(logs.slice(logsAtBack[0].length)).toEqual(['Goodbye.'])
   })
 
   it('does not ask to apply a preview targeting a different install', async () => {
@@ -252,6 +253,8 @@ describe('centralize update loop', () => {
     expect(callsWith(promptConfirm, BACK_PROMPT)).toBe(2)
     expect(runRefresh).toHaveBeenCalledWith(expect.any(String), false)
     expect(logs.filter(line => line.includes('Sync complete'))).toHaveLength(2)
+    expect(logs.filter(line => line === 'Goodbye.')).toHaveLength(1)
+    expect(logs.at(-1)).toBe('Goodbye.')
   })
 
   it('exits without returning to the picker when no is answered', async () => {
