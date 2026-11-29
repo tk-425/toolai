@@ -56,11 +56,13 @@ async function runInstallScenario(input: {
   )
 
   const logs: string[] = []
+  const logsAtBack: string[][] = []
   let previewAtConfirmation: string[] = []
   const promptSelect = vi.fn(async (message: string, _choices?: Array<{name: string; value: string}>) =>
     message === MODE_PROMPT ? input.mode ?? 'update' : installRoot)
   const promptConfirm = vi.fn(async (message: string) => {
     if (message === BACK_PROMPT) {
+      logsAtBack.push([...logs])
       const answer = backAnswers.shift()
       if (answer instanceof Error) throw answer
       return answer ?? false
@@ -148,7 +150,7 @@ async function runInstallScenario(input: {
 
     await command.run()
 
-    return {logs, previewAtConfirmation, installRoot, promptSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest, verifyInstallContentMatchesSource}
+    return {logs, logsAtBack, previewAtConfirmation, installRoot, promptSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest, verifyInstallContentMatchesSource}
   } finally {
     await rm(root, {recursive: true, force: true})
   }
@@ -188,7 +190,7 @@ describe('centralize refresh from local source', () => {
   })
 
   it('returns to the refresh picker after a declined refresh without applying or verifying', async () => {
-    const {installRoot, promptSelect, promptConfirm, runRefresh, verifyInstallContentMatchesSource} = await runInstallScenario({
+    const {installRoot, logsAtBack, promptSelect, promptConfirm, runRefresh, verifyInstallContentMatchesSource} = await runInstallScenario({
       mode: 'refresh', proceed: false, backAnswers: [true, false]
     })
 
@@ -200,6 +202,7 @@ describe('centralize refresh from local source', () => {
     ])
     expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, true]])
     expect(verifyInstallContentMatchesSource).not.toHaveBeenCalled()
+    expect(logsAtBack.map(logs => logs.at(-1))).toEqual(['- vercel-b', '- vercel-b'])
   })
 
   it('does not offer to return to a refresh picker that was not shown', async () => {
@@ -210,11 +213,11 @@ describe('centralize refresh from local source', () => {
   })
 
   it('reports an unchanged install without asking to apply', async () => {
-    const {logs, installRoot, promptConfirm, runRefresh} = await runInstallScenario({
+    const {logsAtBack, installRoot, promptConfirm, runRefresh} = await runInstallScenario({
       mode: 'refresh', previewSkills: ['vercel-a'], backAnswers: []
     })
 
-    expect(logs).toContain('Source repo checked. Centralized install unchanged.')
+    expect(logsAtBack[0]?.slice(-2)).toEqual(['Source repo checked. Centralized install unchanged.', ''])
     expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(BACK_PROMPT, false)
     expect(runRefresh).toHaveBeenCalledExactlyOnceWith(installRoot, true)
   })

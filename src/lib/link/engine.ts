@@ -22,7 +22,9 @@ export async function runLinkFlow(options: RunLinkFlowOptions): Promise<string[]
   while (true) {
     const summary = await applyLinkSelection(options, scope, operation)
     results.push(...summary)
-    if (summary.length === 0 || !await options.promptForAnother?.(scope, operation)) return results
+    if (summary.length === 0 || !options.promptForAnother) return results
+    options.render([''])
+    if (!await options.promptForAnother(scope, operation)) return results
   }
 }
 

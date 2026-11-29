@@ -187,11 +187,13 @@ async function selectPrefix(command: Command, suggestedPrefix: string): Promise<
   return undefined
 }
 
-async function runUpdateFlow(command: Command): Promise<boolean> {
+type FlowOutcome = 'no-chooser' | 'after-output' | 'after-prompt'
+
+async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
   const installs = await withSpinner('Discovering centralized installs', () => listCentralizedInstalls())
   if (installs.length === 0) {
     command.log(formatWarning('No centralized installs were found.'))
-    return false
+    return 'no-chooser'
   }
 
   let configuredRepoRoots: string[] = []
@@ -208,7 +210,7 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
     .sort(compareCentralizedInstallChoices)
   if (updateCandidates.length === 0) {
     command.log(formatWarning('No updates were found in local tracking branches.'))
-    return false
+    return 'no-chooser'
   }
 
   const selectedRoot = await promptSelect(
@@ -220,20 +222,20 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
   )
 
   const selected = updateCandidates.find(install => install.installedRoot === selectedRoot)
-  if (!selected) return true
+  if (!selected) return 'after-prompt'
 
   const selectedInstall = {...selected, sourceRepo: await resolveInstallSourceRepo(selected)}
 
   const sourceInspection = await withSpinner('Inspecting source repo', () => inspectRepo(selectedInstall.sourceRepo)).catch(() => undefined)
   if (sourceInspection?.isGitRepo && sourceInspection.hasWorkingTreeChanges) {
     command.log(formatWarning('Source repo has local changes. Clean the repo before updating centralized skills.'))
-    return true
+    return 'after-output'
   }
 
   const storedConfig = await readStoredCentralizeConfig(selected.installedRoot).catch(() => null)
   if (!storedConfig) {
     command.log(formatWarning('Could not load the stored centralized install config.'))
-    return true
+    return 'after-output'
   }
 
   if (sourceInspection?.isGitRepo) {
@@ -247,7 +249,7 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
       command.log(formatFieldValue(`Remote updates are available (${upstreamStatus.behindCount} commit${upstreamStatus.behindCount === 1 ? '' : 's'} behind).`))
 
       const shouldPull = await promptConfirm('Pull latest changes from the source repo before previewing centralized changes?')
-      if (!shouldPull) return true
+      if (!shouldPull) return 'after-prompt'
 
       const pullOutput = await withSpinner('Pulling latest source changes', () => pullLatest(selectedInstall.sourceRepo))
       if (pullOutput) command.log(pullOutput)
@@ -257,15 +259,14 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
     }
   }
 
-  await previewAndSyncInstall(command, selectedInstall, storedConfig, 'update')
-  return true
+  return previewAndSyncInstall(command, selectedInstall, storedConfig, 'update')
 }
 
-async function runLocalRefreshFlow(command: Command): Promise<boolean> {
+async function runLocalRefreshFlow(command: Command): Promise<FlowOutcome> {
   const installs = await withSpinner('Discovering centralized installs', () => listCentralizedInstalls())
   if (installs.length === 0) {
     command.log(formatWarning('No centralized installs were found.'))
-    return false
+    return 'no-chooser'
   }
 
   const selectedRoot = await promptSelect(
@@ -276,22 +277,21 @@ async function runLocalRefreshFlow(command: Command): Promise<boolean> {
     }))
   )
   const selected = installs.find(install => install.installedRoot === selectedRoot)
-  if (!selected) return true
+  if (!selected) return 'after-prompt'
 
   const storedConfig = await readStoredCentralizeConfig(selected.installedRoot).catch(() => null)
   if (!storedConfig) {
     command.log(formatWarning('Could not load the stored centralized install config.'))
-    return true
+    return 'after-output'
   }
 
   const sourceRepo = await withSpinner('Resolving local source repo', () => resolveCentralizedSourceRepo(selected.installedRoot)).catch(() => null)
   if (!sourceRepo) {
     command.log(formatWarning(`Could not resolve the local source repo for ${selected.name}: ${formatPathValue(selected.sourceRepo)}`))
-    return true
+    return 'after-output'
   }
 
-  await previewAndSyncInstall(command, {...selected, sourceRepo}, storedConfig, 'refresh')
-  return true
+  return previewAndSyncInstall(command, {...selected, sourceRepo}, storedConfig, 'refresh')
 }
 
 async function previewAndSyncInstall(
@@ -299,16 +299,16 @@ async function previewAndSyncInstall(
   selectedInstall: CentralizedInstall,
   storedConfig: Awaited<ReturnType<typeof readStoredCentralizeConfig>>,
   action: 'update' | 'refresh'
-): Promise<void> {
+): Promise<Exclude<FlowOutcome, 'no-chooser'>> {
   const usesLegacyRefreshCompat = action === 'update' && Boolean(!storedConfig.mode && storedConfig.installType)
   const finalPreview = await withSpinner('Previewing centralized changes', () => buildCentralizedPreview({selected: selectedInstall, storedConfig, usesLegacyRefreshCompat}))
   if (!finalPreview) {
     command.log(formatWarning('Could not summarize the centralized preview.'))
-    return
+    return 'after-output'
   }
   if (action === 'refresh' && resolvePath(finalPreview.publishedTo) !== resolvePath(selectedInstall.installedRoot)) {
     command.log(formatWarning(`Local source would publish to a different install: ${formatPathValue(finalPreview.publishedTo)}`))
-    return
+    return 'after-output'
   }
 
   const storedInstalledSkills = storedConfig.installedSkills ?? storedConfig.skills ?? []
@@ -318,11 +318,11 @@ async function previewAndSyncInstall(
 
   if (diff.added.length === 0 && diff.removed.length === 0 && contentChangedSkills.length === 0) {
     command.log(formatSuccess('Source repo checked. Centralized install unchanged.'))
-    return
+    return 'after-output'
   }
 
   const proceed = await promptConfirm(action === 'update' ? 'Proceed with update?' : 'Proceed with refresh from local source?')
-  if (!proceed) return
+  if (!proceed) return 'after-prompt'
 
   if (usesLegacyRefreshCompat) {
     await withSpinner('Publishing centralized changes', () => runPublish(
@@ -342,17 +342,21 @@ async function previewAndSyncInstall(
       ? formatSuccess('Centralized copy matches local source repo.')
       : formatWarning(`Centralized copy does not match local source repo: ${verification.failures.join(', ')}`)
   )
+  return 'after-output'
 }
 
-// An attempt returns false when no chooser was shown and there is nothing to return to.
-async function runFlowLoop(command: Command, attempt: (command: Command) => Promise<boolean>): Promise<void> {
-  while (await attempt(command)) {
+async function runFlowLoop(command: Command, attempt: (command: Command) => Promise<FlowOutcome>): Promise<void> {
+  while (true) {
+    const outcome = await attempt(command)
+    if (outcome === 'no-chooser') return
+    // Answered prompts already leave a blank line.
+    if (outcome === 'after-output') command.log('')
     const again = await promptConfirm('Would you like to go back to the list again?', false)
     if (!again) return
   }
 }
 
-async function runAddFlow(command: Command): Promise<boolean> {
+async function runAddFlow(command: Command): Promise<FlowOutcome> {
   const centralSkillsRoot = resolvePath(await getConfiguredSkillsRoot())
   const repoMode = await promptSelect('How would you like to choose the source repo?', buildRepoSelectionChoices())
   let repoPath = ''
@@ -364,13 +368,13 @@ async function runAddFlow(command: Command): Promise<boolean> {
     } catch (error) {
       if (error instanceof ToolaiConfigError) {
         command.log(formatWarning(error.message))
-        return true
+        return 'after-output'
       }
       throw error
     }
     if (repos.length === 0) {
       command.log(formatWarning('No configured repos were discovered.'))
-      return true
+      return 'after-output'
     }
 
     repoPath = await promptSelect(
@@ -384,7 +388,7 @@ async function runAddFlow(command: Command): Promise<boolean> {
   const inspection = await withSpinner('Inspecting source repo', () => inspectRepo(repoPath))
   if (inspection.layout === 'none') {
     command.log(formatWarning('No valid skills were discovered in that repo.'))
-    return true
+    return 'after-output'
   }
 
   printLines(command.log.bind(command), [
@@ -398,7 +402,7 @@ async function runAddFlow(command: Command): Promise<boolean> {
 
   if (inspection.layout === 'mixed-layout') {
     command.log(formatWarning('Mixed-layout publishing is not implemented in the CLI yet. Use the existing centralize-skills workflow for this repo shape today.'))
-    return true
+    return 'after-output'
   }
 
   const discoveredSkills = inspection.layout === 'root-only'
@@ -472,11 +476,11 @@ async function runAddFlow(command: Command): Promise<boolean> {
 
     if (recovery === 'repo') return runAddFlow(command)
 
-    return true
+    return 'after-prompt'
   }
 
   const proceed = await promptConfirm('Proceed with publish?')
-  if (!proceed) return true
+  if (!proceed) return 'after-prompt'
 
   const output = await withSpinner('Publishing centralized skills', () => runPublish(repoPath, bundleName, prefix, false))
   const parsedOutput = parsePublishPreview(output)
@@ -502,20 +506,20 @@ async function runAddFlow(command: Command): Promise<boolean> {
     : [path.join(centralSkillsRoot, prefix ? `${prefix}-${discoveredSkills[0]}` : discoveredSkills[0])]
   const verification = await withSpinner('Verifying published skills', () => verifyConfigPresence(verificationRoots, pathExists))
   command.log(verification.ok ? formatSuccess('Publish verified.') : formatWarning(`Missing configs: ${verification.failures.join(', ')}`))
-  return true
+  return 'after-output'
 }
 
-async function runRemoveFlow(command: Command): Promise<boolean> {
+async function runRemoveFlow(command: Command): Promise<FlowOutcome> {
   const targets = await withSpinner('Discovering removable targets', () => enumerateRemovalTargets())
   const installs = targets.filter(target => target.kind !== 'skill-in-bundle')
   if (installs.length === 0) {
     command.log(formatWarning('No removable centralized skills were found.'))
-    return false
+    return 'no-chooser'
   }
 
   const selectedValue = await promptSelect('Which centralized install would you like to remove?', buildRemovalInstallChoices(installs))
   const selectedInstall = installs.find(candidate => removalTargetValue(candidate) === selectedValue)
-  if (!selectedInstall) return true
+  if (!selectedInstall) return 'after-prompt'
 
   let target = selectedInstall
   if (selectedInstall.kind === 'bundle') {
@@ -528,11 +532,11 @@ async function runRemoveFlow(command: Command): Promise<boolean> {
   printLines(command.log.bind(command), formatRemovalPreview(plan))
 
   const proceed = await promptConfirm('Proceed with removal?')
-  if (!proceed) return true
+  if (!proceed) return 'after-prompt'
 
   const summary = await withSpinner('Removing centralized skill', () => executeRemoval(plan))
   printLines(command.log.bind(command), formatRemovalSummary(summary))
-  return true
+  return 'after-output'
 }
 
 export default class CentralizeSkills extends Command {
