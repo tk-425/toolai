@@ -10,7 +10,7 @@ import {
 import {promptForCustomPlatformLabel, promptForRequiredValue} from '../lib/config/platform-prompts.js'
 import {promptConfirm, promptInput} from '../lib/centralize/prompts.js'
 import {getCancelMessage, PromptCancelled} from '../lib/link/prompts.js'
-import {formatSuccess, formatWarning} from '../lib/link/theme.js'
+import {formatExitMessage, formatSuccess, formatWarning} from '../lib/link/theme.js'
 
 export default class Init extends Command {
   static override description = 'Initialize toolai path configuration'
@@ -24,7 +24,10 @@ export default class Init extends Command {
       if (alreadyInitialized) {
         this.log(formatWarning(`toolai is already initialized at ${configPath}`))
         const shouldUpdate = await promptConfirm('Would you like to update the configuration?', false)
-        if (!shouldUpdate) return
+        if (!shouldUpdate) {
+          this.log(formatExitMessage())
+          return
+        }
       }
 
       const skillsRoot = (await promptInput('What is the central skills location?', existingConfig?.skillsRoot)).trim()

@@ -69,18 +69,17 @@ describe('init command', () => {
     expect(contents).toContain('- label: Code')
   })
 
-  it('warns before overwriting an existing toolai config', async () => {
+  it('warns before overwriting an existing toolai config and says goodbye if declined', async () => {
     const root = await mkdtemp(join(tmpdir(), 'toolai-init-existing-'))
     tempRoots.push(root)
     const configPath = join(root, '.toolai', 'config.yaml')
+    const original = 'paths:\n  skills-root: /existing/skills\n'
     await mkdir(join(root, '.toolai'), {recursive: true})
-    await writeFile(configPath, 'paths:\n  skills-root: /existing/skills\n', 'utf8')
+    await writeFile(configPath, original, 'utf8')
 
+    const promptInput = vi.fn()
     const promptConfirm = vi.fn().mockResolvedValue(false)
-    vi.doMock('../src/lib/centralize/prompts.js', () => ({
-      promptInput: vi.fn(),
-      promptConfirm
-    }))
+    vi.doMock('../src/lib/centralize/prompts.js', () => ({promptInput, promptConfirm}))
     vi.doMock('../src/lib/config/toolai-config.js', async () => {
       const actual = await vi.importActual<typeof import('../src/lib/config/toolai-config.js')>('../src/lib/config/toolai-config.js')
       return {
@@ -96,8 +95,13 @@ describe('init command', () => {
 
     await command.run()
 
-    expect(promptConfirm).toHaveBeenCalled()
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('toolai is already initialized'))
+    expect(promptConfirm).toHaveBeenCalledExactlyOnceWith('Would you like to update the configuration?', false)
+    expect(promptInput).not.toHaveBeenCalled()
+    expect(await readFile(configPath, 'utf8')).toBe(original)
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining('toolai is already initialized')],
+      ['Goodbye.']
+    ])
   })
 
   it('re-prompts on blank custom platform values and warns before replacing duplicate labels', async () => {

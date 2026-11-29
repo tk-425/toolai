@@ -37,7 +37,7 @@ import {
 } from '../../lib/centralize/prompts.js'
 import {verifyConfigPresence, verifyInstallContentMatchesSource} from '../../lib/centralize/verify.js'
 import {getCancelMessage, PromptCancelled} from '../../lib/link/prompts.js'
-import {formatFieldLabel, formatFieldValue, formatPathValue, formatSectionLabel, formatSuccess, formatWarning} from '../../lib/link/theme.js'
+import {formatExitMessage, formatFieldLabel, formatFieldValue, formatPathValue, formatSectionLabel, formatSuccess, formatWarning} from '../../lib/link/theme.js'
 import {withSpinner} from '../../lib/terminal/spinner.js'
 
 async function pathExists(candidate: string): Promise<boolean> {
@@ -352,7 +352,10 @@ async function runFlowLoop(command: Command, attempt: (command: Command) => Prom
     // Answered prompts already leave a blank line.
     if (outcome === 'after-output') command.log('')
     const again = await promptConfirm('Would you like to go back to the list again?', false)
-    if (!again) return
+    if (!again) {
+      command.log(formatExitMessage())
+      return
+    }
   }
 }
 

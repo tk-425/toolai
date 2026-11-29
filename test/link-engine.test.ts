@@ -85,6 +85,7 @@ describe('runLinkFlow', () => {
       return [`${items[0]} applied`]
     })
 
+    const render = vi.fn((lines: string[]) => events.push(lines.length === 1 && lines[0] === '' ? 'blank line' : 'render'))
     const results = await runLinkFlow({
       adapter: {
         discoverItems,
@@ -100,7 +101,7 @@ describe('runLinkFlow', () => {
       promptForOperation,
       promptForAnother,
       promptForMultiSelect,
-      render: lines => events.push(lines.length === 1 && lines[0] === '' ? 'blank line' : 'render')
+      render
     })
 
     expect(promptForScope).toHaveBeenCalledTimes(1)
@@ -113,8 +114,10 @@ describe('runLinkFlow', () => {
     expect(promptForAnother.mock.calls).toEqual([[scope, operation], [scope, operation]])
     expect(events).toEqual([
       'apply alpha to Codex', 'render', 'blank line', 'follow-up',
-      'apply beta to Claude', 'render', 'blank line', 'follow-up'
+      'apply beta to Claude', 'render', 'blank line', 'follow-up', 'render'
     ])
+    expect(render).toHaveBeenLastCalledWith(['Goodbye.'])
+    expect(render.mock.calls.filter(([lines]) => lines.includes('Goodbye.'))).toHaveLength(1)
     expect(results).toEqual(['alpha applied', 'beta applied'])
   })
 
