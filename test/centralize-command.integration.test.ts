@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
 const CACHED_BEHIND = {state: 'behind', behindCount: 1, upstreamRef: 'origin/main'} as const
+const BACK_PROMPT = 'Would you like to go back to the list again?'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -923,14 +924,15 @@ describe('centralize skills command', () => {
     }
   })
 
-  it('requires toolai init before using configured repos', async () => {
+  it('returns to the source-repo chooser after configured repos cannot be used', async () => {
     const promptSelect = vi.fn()
       .mockResolvedValueOnce('add')
-      .mockResolvedValueOnce('configured')
+      .mockResolvedValue('configured')
+    const promptConfirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false)
 
     vi.doMock('../src/lib/centralize/prompts.js', () => ({
       promptSelect,
-      promptConfirm: vi.fn(),
+      promptConfirm,
       promptInput: vi.fn(),
       buildModeChoices: vi.fn(),
       buildRepoSelectionChoices: vi.fn().mockReturnValue([])
@@ -959,6 +961,12 @@ describe('centralize skills command', () => {
     await command.run()
 
     expect(log).toHaveBeenCalledWith(expect.stringContaining('toolai is not initialized. Run toolai init first.'))
+    expect(promptSelect.mock.calls.map(([message]) => message)).toEqual([
+      'What would you like to do?',
+      'How would you like to choose the source repo?',
+      'How would you like to choose the source repo?'
+    ])
+    expect(promptConfirm.mock.calls).toEqual([[BACK_PROMPT, false], [BACK_PROMPT, false]])
   })
 
   it('dispatches remove mode through the remove flow and summarizes', async () => {
@@ -1104,7 +1112,7 @@ describe('centralize skills command', () => {
     }
   })
 
-  it('cancel at the confirmation prompt leaves the store and manifest unchanged', async () => {
+  it('returns to the removal picker after declining and leaves the store and manifest unchanged', async () => {
     const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-remove-cancel-'))
     const centralRoot = join(root, 'central')
     const manifestPath = join(root, 'manifest.json')
@@ -1113,8 +1121,11 @@ describe('centralize skills command', () => {
 
     const promptSelect = vi.fn()
       .mockResolvedValueOnce('remove')
-      .mockResolvedValueOnce('standalone:my-skill')
-    const promptConfirm = vi.fn().mockResolvedValueOnce(false)
+      .mockResolvedValue('standalone:my-skill')
+    const promptConfirm = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false)
 
     vi.doMock('../src/lib/centralize/prompts.js', async () => {
       const actual = await vi.importActual<typeof import('../src/lib/centralize/prompts.js')>('../src/lib/centralize/prompts.js')
@@ -1139,6 +1150,15 @@ describe('centralize skills command', () => {
 
       await command.run()
 
+      expect(promptSelect.mock.calls.map(([message]) => message)).toEqual([
+        'What would you like to do?',
+        'Which centralized install would you like to remove?',
+        'Which centralized install would you like to remove?'
+      ])
+      expect(promptConfirm.mock.calls).toEqual([
+        ['Proceed with removal?'], [BACK_PROMPT, false],
+        ['Proceed with removal?'], [BACK_PROMPT, false]
+      ])
       await expect(readFile(join(centralRoot, 'my-skill', 'SKILL.md'), 'utf8')).resolves.toContain('name: my-skill')
       const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
       expect(manifest.skills['my-skill']).toBeDefined()

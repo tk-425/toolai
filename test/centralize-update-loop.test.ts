@@ -179,7 +179,7 @@ describe('centralize refresh from local source', () => {
     expect(scenario.previewAtConfirmation).toEqual(expect.arrayContaining([
       'Added skills', '- vercel-new', 'Removed skills', '- vercel-old', 'Updated skills', '- vercel-a'
     ]))
-    expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(LOCAL_PROCEED_PROMPT)
+    expect(promptConfirm.mock.calls).toEqual([[LOCAL_PROCEED_PROMPT], [BACK_PROMPT, false]])
     expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, false]])
     expect(runRefresh.mock.invocationCallOrder[0]).toBeLessThan(promptConfirm.mock.invocationCallOrder[0])
     expect(runRefresh.mock.invocationCallOrder[1]).toBeGreaterThan(promptConfirm.mock.invocationCallOrder[0])
@@ -187,14 +187,26 @@ describe('centralize refresh from local source', () => {
     expect(logs).toContain('Centralized copy matches local source repo.')
   })
 
-  it('does not apply or verify a declined refresh', async () => {
-    const {installRoot, promptConfirm, runRefresh, verifyInstallContentMatchesSource} = await runInstallScenario({
-      mode: 'refresh', proceed: false, backAnswers: []
+  it('returns to the refresh picker after a declined refresh without applying or verifying', async () => {
+    const {installRoot, promptSelect, promptConfirm, runRefresh, verifyInstallContentMatchesSource} = await runInstallScenario({
+      mode: 'refresh', proceed: false, backAnswers: [true, false]
     })
 
-    expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(LOCAL_PROCEED_PROMPT)
-    expect(runRefresh).toHaveBeenCalledExactlyOnceWith(installRoot, true)
+    expect(callsWith(promptSelect, MODE_PROMPT)).toBe(1)
+    expect(callsWith(promptSelect, LOCAL_PICKER_PROMPT)).toBe(2)
+    expect(promptConfirm.mock.calls).toEqual([
+      [LOCAL_PROCEED_PROMPT], [BACK_PROMPT, false],
+      [LOCAL_PROCEED_PROMPT], [BACK_PROMPT, false]
+    ])
+    expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, true]])
     expect(verifyInstallContentMatchesSource).not.toHaveBeenCalled()
+  })
+
+  it('does not offer to return to a refresh picker that was not shown', async () => {
+    const {promptSelect, promptConfirm} = await runInstallScenario({mode: 'refresh', noInstalls: true, backAnswers: []})
+
+    expect(callsWith(promptSelect, LOCAL_PICKER_PROMPT)).toBe(0)
+    expect(promptConfirm).not.toHaveBeenCalled()
   })
 
   it('reports an unchanged install without asking to apply', async () => {
@@ -203,7 +215,7 @@ describe('centralize refresh from local source', () => {
     })
 
     expect(logs).toContain('Source repo checked. Centralized install unchanged.')
-    expect(promptConfirm).not.toHaveBeenCalled()
+    expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(BACK_PROMPT, false)
     expect(runRefresh).toHaveBeenCalledExactlyOnceWith(installRoot, true)
   })
 
@@ -213,7 +225,7 @@ describe('centralize refresh from local source', () => {
     })
 
     expect(logs).toEqual(expect.arrayContaining([expect.stringContaining('Local source would publish to a different install:')]))
-    expect(promptConfirm).not.toHaveBeenCalled()
+    expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(BACK_PROMPT, false)
     expect(runRefresh).toHaveBeenCalledExactlyOnceWith(installRoot, true)
   })
 
@@ -223,7 +235,7 @@ describe('centralize refresh from local source', () => {
     })
 
     expect(logs).toEqual(expect.arrayContaining([expect.stringContaining('Could not resolve the local source repo for pipeline:')]))
-    expect(promptConfirm).not.toHaveBeenCalled()
+    expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(BACK_PROMPT, false)
     expect(runRefresh).not.toHaveBeenCalled()
   })
 })
