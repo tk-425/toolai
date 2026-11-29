@@ -1,7 +1,7 @@
 import {Command} from '@oclif/core'
 import {createAgentsAdapter} from '../../lib/adapters/agents.js'
 import {runLinkFlow} from '../../lib/link/engine.js'
-import {getCancelMessage, PromptCancelled, promptForMultiSelect, promptForOperation, promptForScope} from '../../lib/link/prompts.js'
+import {getCancelMessage, PromptCancelled, promptForAnotherAgent, promptForMultiSelect, promptForOperation, promptForScope} from '../../lib/link/prompts.js'
 
 export default class LinkAgents extends Command {
   static override description = 'Interactively manage agent symlinks'
@@ -12,6 +12,7 @@ export default class LinkAgents extends Command {
         adapter: createAgentsAdapter(this.log.bind(this)),
         promptForScope,
         promptForOperation,
+        promptForAnother: promptForAnotherAgent,
         promptForMultiSelect,
         render: items => {
           for (const item of items) this.log(item)
