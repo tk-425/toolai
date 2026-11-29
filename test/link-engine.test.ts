@@ -100,7 +100,7 @@ describe('runLinkFlow', () => {
       promptForOperation,
       promptForAnother,
       promptForMultiSelect,
-      render: () => events.push('render')
+      render: lines => events.push(lines.length === 1 && lines[0] === '' ? 'blank line' : 'render')
     })
 
     expect(promptForScope).toHaveBeenCalledTimes(1)
@@ -111,7 +111,10 @@ describe('runLinkFlow', () => {
     ])
     expect(apply.mock.calls).toEqual([[scope, operation, first, ['Codex']], [scope, operation, second, ['Claude']]])
     expect(promptForAnother.mock.calls).toEqual([[scope, operation], [scope, operation]])
-    expect(events).toEqual(['apply alpha to Codex', 'render', 'follow-up', 'apply beta to Claude', 'render', 'follow-up'])
+    expect(events).toEqual([
+      'apply alpha to Codex', 'render', 'blank line', 'follow-up',
+      'apply beta to Claude', 'render', 'blank line', 'follow-up'
+    ])
     expect(results).toEqual(['alpha applied', 'beta applied'])
   })
 
