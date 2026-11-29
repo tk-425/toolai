@@ -1,5 +1,5 @@
 import {formatSummaryLine} from './output.js'
-import {formatBundleChoiceLabel, formatChoiceLabel, formatTargetChoiceLabel} from './theme.js'
+import {formatBundleChoiceLabel, formatChoiceLabel, formatExitMessage, formatTargetChoiceLabel} from './theme.js'
 import type {LinkFlowAdapter, Operation, Scope} from './types.js'
 
 interface RunLinkFlowOptions {
@@ -24,7 +24,10 @@ export async function runLinkFlow(options: RunLinkFlowOptions): Promise<string[]
     results.push(...summary)
     if (summary.length === 0 || !options.promptForAnother) return results
     options.render([''])
-    if (!await options.promptForAnother(scope, operation)) return results
+    if (!await options.promptForAnother(scope, operation)) {
+      options.render([formatExitMessage()])
+      return results
+    }
   }
 }
 
