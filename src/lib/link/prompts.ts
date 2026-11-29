@@ -53,10 +53,18 @@ export async function promptForOperation(): Promise<Operation> {
   }
 }
 
-export async function promptForAnotherSkill(scope: Scope, operation: Operation): Promise<boolean> {
+export function promptForAnotherSkill(scope: Scope, operation: Operation): Promise<boolean> {
+  return promptForAnother(`Do you want to ${operation} another skill from toolai link skills option (${scope})?`)
+}
+
+export function promptForAnotherAgent(scope: Scope, operation: Operation): Promise<boolean> {
+  return promptForAnother(`Do you want to ${operation} another agent from toolai link agents option (${scope})?`)
+}
+
+async function promptForAnother(message: string): Promise<boolean> {
   try {
     return await confirm({
-      message: `Do you want to ${operation} another skill from toolai link skills option (${scope})?`,
+      message,
       default: false
     })
   } catch (error) {
