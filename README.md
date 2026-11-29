@@ -169,7 +169,7 @@ toolai centralize skills
 
 Long interactive selection lists in this flow show a count plus arrow-key guidance when more choices are available off-screen.
 
-Three modes:
+Four modes:
 
 **Add new** — walks through:
 1. Choose source repo (from configured repos or custom path)
@@ -186,6 +186,8 @@ Three modes:
 3. Optionally pull latest from source
 4. Preview diff (added/removed skills)
 5. Apply update with verification
+
+**Refresh from local source** — use this after pulling the source repo yourself, or to sync uncommitted changes already on disk. Select a registered install, review the added, removed, and updated skills, then confirm to apply and verify the refresh. This option does not check upstream, fetch, or pull.
 
 **Remove existing** — walks through:
 1. Select a removable target (a whole bundle, a standalone Skill, or a single Skill inside a bundle)

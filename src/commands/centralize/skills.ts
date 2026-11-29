@@ -232,7 +232,6 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
   }
 
   const storedConfig = await readStoredCentralizeConfig(selected.installedRoot).catch(() => null)
-  const usesLegacyRefreshCompat = Boolean(storedConfig && !storedConfig.mode && storedConfig.installType)
   if (!storedConfig) {
     command.log(formatWarning('Could not load the stored centralized install config.'))
     return true
@@ -259,10 +258,57 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
     }
   }
 
+  await previewAndSyncInstall(command, selectedInstall, storedConfig, 'update')
+  return true
+}
+
+async function runLocalRefreshFlow(command: Command): Promise<void> {
+  const installs = await withSpinner('Discovering centralized installs', () => listCentralizedInstalls())
+  if (installs.length === 0) {
+    command.log(formatWarning('No centralized installs were found.'))
+    return
+  }
+
+  const selectedRoot = await promptSelect(
+    'Which centralized install would you like to refresh from local source?',
+    installs.sort(compareCentralizedInstallChoices).map(install => ({
+      name: formatCentralizedInstallChoice(install),
+      value: install.installedRoot
+    }))
+  )
+  const selected = installs.find(install => install.installedRoot === selectedRoot)
+  if (!selected) return
+
+  const storedConfig = await readStoredCentralizeConfig(selected.installedRoot).catch(() => null)
+  if (!storedConfig) {
+    command.log(formatWarning('Could not load the stored centralized install config.'))
+    return
+  }
+
+  const sourceRepo = await withSpinner('Resolving local source repo', () => resolveCentralizedSourceRepo(selected.installedRoot)).catch(() => null)
+  if (!sourceRepo) {
+    command.log(formatWarning(`Could not resolve the local source repo for ${selected.name}: ${formatPathValue(selected.sourceRepo)}`))
+    return
+  }
+
+  await previewAndSyncInstall(command, {...selected, sourceRepo}, storedConfig, 'refresh')
+}
+
+async function previewAndSyncInstall(
+  command: Command,
+  selectedInstall: CentralizedInstall,
+  storedConfig: Awaited<ReturnType<typeof readStoredCentralizeConfig>>,
+  action: 'update' | 'refresh'
+): Promise<void> {
+  const usesLegacyRefreshCompat = action === 'update' && Boolean(!storedConfig.mode && storedConfig.installType)
   const finalPreview = await withSpinner('Previewing centralized changes', () => buildCentralizedPreview({selected: selectedInstall, storedConfig, usesLegacyRefreshCompat}))
   if (!finalPreview) {
     command.log(formatWarning('Could not summarize the centralized preview.'))
-    return true
+    return
+  }
+  if (action === 'refresh' && resolvePath(finalPreview.publishedTo) !== resolvePath(selectedInstall.installedRoot)) {
+    command.log(formatWarning(`Local source would publish to a different install: ${formatPathValue(finalPreview.publishedTo)}`))
+    return
   }
 
   const storedInstalledSkills = storedConfig.installedSkills ?? storedConfig.skills ?? []
@@ -272,31 +318,30 @@ async function runUpdateFlow(command: Command): Promise<boolean> {
 
   if (diff.added.length === 0 && diff.removed.length === 0 && contentChangedSkills.length === 0) {
     command.log(formatSuccess('Source repo checked. Centralized install unchanged.'))
-    return true
+    return
   }
 
-  const proceed = await promptConfirm('Proceed with update?')
-  if (!proceed) return true
+  const proceed = await promptConfirm(action === 'update' ? 'Proceed with update?' : 'Proceed with refresh from local source?')
+  if (!proceed) return
 
   if (usesLegacyRefreshCompat) {
     await withSpinner('Publishing centralized changes', () => runPublish(
       selectedInstall.sourceRepo,
-      storedConfig.bundleName ?? selected.name,
+      storedConfig.bundleName ?? selectedInstall.name,
       storedConfig.prefix,
       false
     ))
   } else {
-    await withSpinner('Refreshing centralized changes', () => runRefresh(selected.installedRoot, false))
+    await withSpinner('Refreshing centralized changes', () => runRefresh(selectedInstall.installedRoot, false))
   }
   printLines(command.log.bind(command), formatSyncSummary(selectedInstall, finalPreview, diff))
 
-  const verification = await withSpinner('Verifying centralized install', () => verifyInstallContentMatchesSource(selected.installedRoot))
+  const verification = await withSpinner('Verifying centralized install', () => verifyInstallContentMatchesSource(selectedInstall.installedRoot))
   command.log(
     verification.ok
       ? formatSuccess('Centralized copy matches local source repo.')
       : formatWarning(`Centralized copy does not match local source repo: ${verification.failures.join(', ')}`)
   )
-  return true
 }
 
 async function runUpdateLoop(command: Command): Promise<void> {
@@ -498,6 +543,8 @@ export default class CentralizeSkills extends Command {
       const mode = await promptSelect('What would you like to do?', buildModeChoices())
       if (mode === 'add') {
         await runAddFlow(this)
+      } else if (mode === 'refresh') {
+        await runLocalRefreshFlow(this)
       } else if (mode === 'remove') {
         await runRemoveFlow(this)
       } else {
