@@ -1,4 +1,4 @@
-export type CentralizeMode = 'add' | 'update' | 'remove'
+export type CentralizeMode = 'add' | 'update' | 'refresh' | 'remove'
 export type LayoutChoice = 'root-only' | 'nested-only' | 'both'
 export type RepoSelectionMode = 'configured' | 'custom'
 export type RepoLayout = 'root-only' | 'nested-only' | 'mixed-layout' | 'none'

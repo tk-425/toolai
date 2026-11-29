@@ -23,6 +23,11 @@ export function buildModeChoices(): Array<Choice<CentralizeMode>> {
       description: 'sync an existing centralized install from its source repo'
     },
     {
+      name: 'Refresh from local source',
+      value: 'refresh',
+      description: 'sync a centralized install from files already on disk without fetching or pulling'
+    },
+    {
       name: 'Remove existing',
       value: 'remove',
       description: 'remove a centralized skill or bundle from the central store'

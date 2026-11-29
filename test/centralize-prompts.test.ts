@@ -30,11 +30,12 @@ describe('centralize prompts', () => {
     }))
   })
 
-  it('builds mode choices including remove and two-level removal choices', async () => {
+  it('builds mode choices including local refresh and two-level removal choices', async () => {
     const {buildModeChoices, buildRemovalBundleChoices, buildRemovalInstallChoices, removalTargetValue} = await import('../src/lib/centralize/prompts.js')
 
     const modes = buildModeChoices()
-    expect(modes.map(mode => mode.value)).toEqual(['add', 'update', 'remove'])
+    expect(modes.map(mode => mode.value)).toEqual(['add', 'update', 'refresh', 'remove'])
+    expect(modes.find(mode => mode.value === 'refresh')?.name).toBe('Refresh from local source')
     expect(modes.find(mode => mode.value === 'remove')?.name).toBe('Remove existing')
 
     const installs: RemovalTarget[] = [
