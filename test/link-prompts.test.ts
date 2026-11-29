@@ -22,9 +22,9 @@ describe('link prompts', () => {
     )
 
     expect(checkbox).toHaveBeenCalledWith(expect.objectContaining({
-      message: 'Select targets (11 available, use arrow keys to see more if needed)',
+      message: 'Select targets (11 available, use arrow keys to see more if needed) (Esc: go back)',
       pageSize: 10
-    }))
+    }), {signal: expect.any(AbortSignal)})
   })
 
   it('adds count and guidance to short checkbox prompts too', async () => {
@@ -43,8 +43,43 @@ describe('link prompts', () => {
     ])
 
     expect(checkbox).toHaveBeenCalledWith(expect.objectContaining({
-      message: 'Select items (2 available, use arrow keys to see more if needed)',
+      message: 'Select items (2 available, use arrow keys to see more if needed) (Esc: go back)',
       pageSize: 10
+    }), {signal: expect.any(AbortSignal)})
+  })
+
+  it('prechecks saved answers without adding a selectable Back item', async () => {
+    const checkbox = vi.fn().mockResolvedValue(['two'])
+    vi.doMock('@inquirer/prompts', () => ({checkbox}))
+    const {promptForMultiSelect} = await import('../src/lib/link/prompts.js')
+
+    await promptForMultiSelect('Select items', [
+      {name: 'One', value: 'one'},
+      {name: 'Two', value: 'two'}
+    ], ['two'])
+
+    expect(checkbox).toHaveBeenCalledWith(expect.objectContaining({choices: [
+      {name: 'One', value: 'one', checked: false},
+      {name: 'Two', value: 'two', checked: true}
+    ]}), {signal: expect.any(AbortSignal)})
+  })
+
+  it('treats Esc as Back, not Ctrl+C, and removes the key listener after either', async () => {
+    const select = vi.fn((_config: unknown, {signal}: {signal: AbortSignal}) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('Aborted')), {once: true})
     }))
+    vi.doMock('@inquirer/prompts', () => ({select}))
+    const {LINK_BACK, PromptCancelled, promptForOperation} = await import('../src/lib/link/prompts.js')
+    const listeners = process.stdin.listenerCount('keypress')
+
+    const answer = promptForOperation('remove')
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({default: 'remove'}), {signal: expect.any(AbortSignal)})
+    process.stdin.emit('keypress', undefined, {name: 'escape', meta: true})
+    await expect(answer).rejects.toBe(LINK_BACK)
+    expect(process.stdin.listenerCount('keypress')).toBe(listeners)
+
+    select.mockRejectedValueOnce(new Error('User force closed the prompt with SIGINT'))
+    await expect(promptForOperation()).rejects.toBeInstanceOf(PromptCancelled)
+    expect(process.stdin.listenerCount('keypress')).toBe(listeners)
   })
 })
