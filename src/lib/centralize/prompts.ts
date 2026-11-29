@@ -1,5 +1,6 @@
 import {checkbox, confirm, input, select} from '@inquirer/prompts'
 import {isPromptCancel, PromptCancelled} from '../link/prompts.js'
+import {withPromptSpacing} from '../terminal/prompts.js'
 import type {CentralizeMode, Choice, LayoutChoice, RemovalTarget, RemovalTargetValue, RepoSelectionMode} from './types.js'
 
 const SCROLL_HINT_PAGE_SIZE = 10
@@ -91,11 +92,11 @@ function formatScrollableMessage(message: string, choiceCount: number): string {
 
 export async function promptSelect<T extends string>(message: string, choices: Array<Choice<T>>): Promise<T> {
   try {
-    return await select({
+    return await withPromptSpacing(() => select({
       message: formatScrollableMessage(message, choices.length),
       choices,
       pageSize: SCROLL_HINT_PAGE_SIZE
-    })
+    }))
   } catch (error) {
     wrapPromptError(error)
   }
@@ -103,7 +104,7 @@ export async function promptSelect<T extends string>(message: string, choices: A
 
 export async function promptInput(message: string, defaultValue?: string): Promise<string> {
   try {
-    return await input({message, default: defaultValue})
+    return await withPromptSpacing(() => input({message, default: defaultValue}))
   } catch (error) {
     wrapPromptError(error)
   }
@@ -111,7 +112,7 @@ export async function promptInput(message: string, defaultValue?: string): Promi
 
 export async function promptConfirm(message: string, defaultValue = true): Promise<boolean> {
   try {
-    return await confirm({message, default: defaultValue})
+    return await withPromptSpacing(() => confirm({message, default: defaultValue}))
   } catch (error) {
     wrapPromptError(error)
   }
