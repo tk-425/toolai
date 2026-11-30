@@ -10,7 +10,7 @@ import {
 import {promptForCustomPlatformLabel, promptForRequiredValue} from '../lib/config/platform-prompts.js'
 import {promptConfirm, promptInput} from '../lib/centralize/prompts.js'
 import {getCancelMessage, PromptCancelled} from '../lib/link/prompts.js'
-import {formatExitMessage, formatSuccess, formatWarning} from '../lib/link/theme.js'
+import {formatExitOutput, formatSuccess, formatWarning} from '../lib/link/theme.js'
 
 export default class Init extends Command {
   static override description = 'Initialize toolai path configuration'
@@ -25,7 +25,7 @@ export default class Init extends Command {
         this.log(formatWarning(`toolai is already initialized at ${configPath}`))
         const shouldUpdate = await promptConfirm('Would you like to update the configuration?', false)
         if (!shouldUpdate) {
-          this.log(formatExitMessage())
+          this.log(formatExitOutput({afterAnsweredPrompt: true}))
           return
         }
       }

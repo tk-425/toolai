@@ -197,8 +197,8 @@ describe('runLinkFlow', () => {
       'apply alpha to Codex', 'render', 'blank line', 'follow-up',
       'apply beta to Claude', 'render', 'blank line', 'follow-up', 'render'
     ])
-    expect(render).toHaveBeenLastCalledWith(['Goodbye.'])
-    expect(render.mock.calls.filter(([lines]) => lines.includes('Goodbye.'))).toHaveLength(1)
+    expect(render).toHaveBeenLastCalledWith(['\nGoodbye.'])
+    expect(render.mock.calls.filter(([lines]) => lines.some(line => line.trim() === 'Goodbye.'))).toHaveLength(1)
     expect(results).toEqual(['alpha applied', 'beta applied'])
   })
 

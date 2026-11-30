@@ -1,7 +1,7 @@
 import {checkbox, confirm, select} from '@inquirer/prompts'
 import {withPromptSpacing} from '../terminal/prompts.js'
 import type {Operation, Scope} from './types.js'
-import {formatExitMessage} from './theme.js'
+import {formatExitMessage, formatExitOutput} from './theme.js'
 
 const SCROLL_HINT_PAGE_SIZE = 10
 const BACK_HINT = ' (Esc: go back)'
@@ -38,7 +38,7 @@ export function isPromptCancel(error: unknown): boolean {
 }
 
 export function getCancelMessage(): string {
-  return formatExitMessage()
+  return formatExitOutput()
 }
 
 function formatScrollableMessage(message: string, choiceCount: number): string {
