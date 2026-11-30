@@ -1,6 +1,6 @@
 import {formatSummaryLine} from './output.js'
 import {LINK_BACK} from './prompts.js'
-import {formatBundleChoiceLabel, formatChoiceLabel, formatExitMessage, formatTargetChoiceLabel} from './theme.js'
+import {formatBundleChoiceLabel, formatChoiceLabel, formatExitOutput, formatTargetChoiceLabel} from './theme.js'
 import type {LinkFlowAdapter, Operation, Scope} from './types.js'
 
 interface RunLinkFlowOptions {
@@ -76,7 +76,7 @@ export async function runLinkFlow(options: RunLinkFlowOptions): Promise<string[]
       if (summary.length === 0 || !options.promptForAnother) return results
       options.render([''])
       if (!await options.promptForAnother(scope, operation)) {
-        options.render([formatExitMessage()])
+        options.render([formatExitOutput({afterAnsweredPrompt: true})])
         return results
       }
       history.restartFrom(selectionStart)

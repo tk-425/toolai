@@ -100,7 +100,7 @@ describe('init command', () => {
     expect(await readFile(configPath, 'utf8')).toBe(original)
     expect(log.mock.calls).toEqual([
       [expect.stringContaining('toolai is already initialized')],
-      ['Goodbye.']
+      ['\nGoodbye.']
     ])
   })
 
