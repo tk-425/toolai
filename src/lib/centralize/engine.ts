@@ -1,12 +1,13 @@
 import {cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile} from 'node:fs/promises'
 import path, {basename, join, relative} from 'node:path'
 import {getConfiguredSkillsRoot} from '../config/toolai-config.js'
-import {resolvePath} from '../fs/path-helpers.js'
+import {resolvePath, safeReaddir} from '../fs/path-helpers.js'
 import {removeSymlinkOnly} from '../fs/symlinks.js'
 import {SkillManifest, getSkillManifestPath} from '../security/index.js'
 import type {CentralizedInstall, RemovalPlan, RemovalSummary, RemovalTarget} from './types.js'
 import {discoverSkills} from './discovery.js'
 import {inspectRepo} from './inspect.js'
+import {readSkillMetadata} from './skill-metadata.js'
 import {directoriesDiffer} from './verify.js'
 
 export interface PublishPreview {
@@ -39,15 +40,14 @@ interface StoredInstallConfig {
   installedSkills?: string[]
 }
 
+function getStoredSourceSkillNames(config: StoredInstallConfig): string[] {
+  if (config.discoveredSkills?.length) return config.discoveredSkills
+  const prefix = normalizePrefix(config.prefix)
+  return (config.installedSkills ?? []).map(skill => prefix && skill.startsWith(prefix) ? skill.slice(prefix.length) : skill)
+}
+
 function candidateMatchesStoredInstallIdentity(candidateDiscoveredSkills: string[], config: StoredInstallConfig): boolean {
-  const expectedDiscoveredSkills = (config.discoveredSkills ?? []).length > 0
-    ? config.discoveredSkills ?? []
-    : (config.installedSkills ?? []).map(skill => {
-        const normalizedPrefix = normalizePrefix(config.prefix)
-        return normalizedPrefix && skill.startsWith(normalizedPrefix)
-          ? skill.slice(normalizedPrefix.length)
-          : skill
-      })
+  const expectedDiscoveredSkills = getStoredSourceSkillNames(config)
 
   if (
     expectedDiscoveredSkills.length > 0
@@ -263,6 +263,50 @@ async function removeOwnedBundleAliases(input: {
     }
     await getManifest().removeSkill(installedName)
   }
+}
+
+export async function listPresentSkillNames(centralRoot: string): Promise<Set<string>> {
+  const entries = (await safeReaddir(centralRoot)).filter(entry =>
+    !entry.name.startsWith('.') && (entry.isDirectory() || entry.isSymbolicLink())
+  )
+  const names = new Set<string>()
+  const presentEntries = new Map<string, string | null>()
+
+  for (const entry of entries) {
+    const entryPath = join(centralRoot, entry.name)
+    const skill = await readSkillMetadata(entryPath, false)
+    if (!skill) continue
+    names.add(skill.name)
+    presentEntries.set(entry.name, entry.isSymbolicLink() ? await readlink(entryPath) : null)
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const installRoot = join(centralRoot, entry.name)
+    if (!(await pathInfo(join(installRoot, '.centralize-config.json')))?.isFile()) continue
+
+    const config = await readStoredInstallConfig(installRoot).catch(error => {
+      if (error instanceof SyntaxError) return null
+      throw error
+    })
+    if (!config || !Array.isArray(config.installedSkills) || config.installedSkills.some(name => typeof name !== 'string')) continue
+    if (config.discoveredSkills != null && !Array.isArray(config.discoveredSkills)) continue
+    if (config.prefix != null && typeof config.prefix !== 'string') continue
+    const mode = config.mode ?? config.installType
+    if (mode !== 'single-skill-direct-install' && mode !== 'multi-skill-bundle-with-symlinks') continue
+    const sourceNames = getStoredSourceSkillNames(config)
+
+    for (const [index, installedName] of config.installedSkills.entries()) {
+      const sourceName = sourceNames[index]
+      if (typeof sourceName !== 'string' || !sourceName || !presentEntries.has(installedName)) continue
+      const owned = mode === 'single-skill-direct-install'
+        ? installedName === entry.name
+        : presentEntries.get(installedName) === `${entry.name}/${installedName}`
+      if (owned) names.add(sourceName)
+    }
+  }
+
+  return names
 }
 
 export async function listCentralizedInstalls(options?: EngineOptions): Promise<CentralizedInstall[]> {

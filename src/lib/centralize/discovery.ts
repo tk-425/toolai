@@ -37,6 +37,8 @@ async function collectSkills(
   }
 }
 
+export class SkillDiscoveryError extends Error {}
+
 export async function discoverSkills(sourceRepo: string): Promise<DiscoveredSkill[]> {
   const ignoredPrefixes = await getIgnoredPrefixes(sourceRepo)
   const rootSkill = await readSkillMetadata(sourceRepo, true)
@@ -51,12 +53,12 @@ export async function discoverSkills(sourceRepo: string): Promise<DiscoveredSkil
   const topLevelCount = skills.filter(skill => !relative(sourceRepo, skill.path).includes(path.sep)).length
   const nestedCount = skills.length - topLevelCount
   if (topLevelCount > 0 && nestedCount > 0) {
-    throw new Error('ambiguous discovery: found both top-level and nested skill directories')
+    throw new SkillDiscoveryError('ambiguous discovery: found both top-level and nested skill directories')
   }
 
   const deduped = [...new Map(skills.map(skill => [skill.path, skill])).values()]
     .sort((a, b) => a.path.localeCompare(b.path))
-  if (deduped.length === 0) throw new Error('no valid skills discovered')
+  if (deduped.length === 0) throw new SkillDiscoveryError('no valid skills discovered')
   return deduped
 }
 

@@ -3,7 +3,8 @@ import {lstat, readFile} from 'node:fs/promises'
 import path from 'node:path'
 import pc from 'picocolors'
 import {detectConflicts, getDefaultBundleName} from '../../lib/centralize/naming.js'
-import {buildRemovalPlan, enumerateRemovalTargets, executeRemoval, resolveCentralizedSourceRepo} from '../../lib/centralize/engine.js'
+import {discoverSkills, SkillDiscoveryError} from '../../lib/centralize/discovery.js'
+import {buildRemovalPlan, enumerateRemovalTargets, executeRemoval, listPresentSkillNames, resolveCentralizedSourceRepo} from '../../lib/centralize/engine.js'
 import {discoverConfiguredRepos, inspectRepo, resolvePath} from '../../lib/centralize/inspect.js'
 import {
   diffSkills,
@@ -380,9 +381,29 @@ async function runAddFlow(command: Command): Promise<FlowOutcome> {
       return 'after-output'
     }
 
+    const availableRepos = await withSpinner('Checking for new skills', async () => {
+      const presentNames = await listPresentSkillNames(centralSkillsRoot)
+      if (presentNames.size === 0) return repos
+
+      const available: string[] = []
+      for (const repo of repos) {
+        const skills = await discoverSkills(repo).catch(error => {
+          if (error instanceof SkillDiscoveryError) return null
+          throw error
+        })
+        // Keep unclassifiable repos selectable so the existing inspection can diagnose them.
+        if (!skills || skills.some(skill => !presentNames.has(skill.name))) available.push(repo)
+      }
+      return available
+    })
+    if (availableRepos.length === 0) {
+      command.log(formatWarning('All skills from configured repos are already present in the skills root.'))
+      return 'after-output'
+    }
+
     repoPath = await promptSelect(
       'What is the source repo path you would like to centralize skills from?',
-      repos.map(repo => ({name: repo, value: repo}))
+      availableRepos.map(repo => ({name: repo, value: repo}))
     )
   } else {
     repoPath = resolvePath(await promptInput('Enter the source repo path'))
