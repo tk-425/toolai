@@ -220,7 +220,7 @@ describe('centralize refresh from local source', () => {
     expect(logsAtBack[0]?.slice(-2)).toEqual(['Source repo checked. Centralized install unchanged.', ''])
     expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(BACK_PROMPT, false)
     expect(runRefresh).toHaveBeenCalledExactlyOnceWith(installRoot, true)
-    expect(logs.slice(logsAtBack[0].length)).toEqual(['Goodbye.'])
+    expect(logs.slice(logsAtBack[0].length)).toEqual(['\nGoodbye.'])
   })
 
   it('does not ask to apply a preview targeting a different install', async () => {
@@ -253,8 +253,8 @@ describe('centralize update loop', () => {
     expect(callsWith(promptConfirm, BACK_PROMPT)).toBe(2)
     expect(runRefresh).toHaveBeenCalledWith(expect.any(String), false)
     expect(logs.filter(line => line.includes('Sync complete'))).toHaveLength(2)
-    expect(logs.filter(line => line === 'Goodbye.')).toHaveLength(1)
-    expect(logs.at(-1)).toBe('Goodbye.')
+    expect(logs.filter(line => line.trim() === 'Goodbye.')).toHaveLength(1)
+    expect(logs.at(-1)).toBe('\nGoodbye.')
   })
 
   it('exits without returning to the picker when no is answered', async () => {
@@ -294,11 +294,11 @@ describe('centralize update loop', () => {
   })
 
   it('exits through the cancel message when cancelled at the back prompt', async () => {
-    const {PromptCancelled, getCancelMessage} = await import('../src/lib/link/prompts.js')
+    const {PromptCancelled} = await import('../src/lib/link/prompts.js')
     const {logs, promptSelect} = await runInstallScenario({backAnswers: [new PromptCancelled()]})
 
     expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(1)
-    expect(logs).toContain(getCancelMessage())
+    expect(logs.at(-1)).toBe('\nGoodbye.')
   })
 
   it('reports no available updates without opening the picker', async () => {

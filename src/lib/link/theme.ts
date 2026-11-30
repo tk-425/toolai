@@ -20,6 +20,12 @@ export function formatExitMessage(): string {
   return pc.dim('Goodbye.')
 }
 
+export function formatExitOutput({afterAnsweredPrompt = false} = {}): string {
+  // Answered TTY prompts already add a separator; interrupted prompts do not.
+  const separator = afterAnsweredPrompt && process.stdout.isTTY ? '' : '\n'
+  return `${separator}${formatExitMessage()}`
+}
+
 export function formatSectionLabel(label: string): string {
   return pc.cyan(pc.bold(label))
 }
