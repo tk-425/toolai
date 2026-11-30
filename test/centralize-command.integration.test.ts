@@ -1,4 +1,4 @@
-import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, writeFile, rm, symlink} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {afterEach, describe, expect, it, vi} from 'vitest'
@@ -920,6 +920,90 @@ describe('centralize skills command', () => {
       expect(runRefresh).not.toHaveBeenCalled()
       expect(log).toHaveBeenCalledWith(expect.stringContaining('Source repo has local changes'))
     } finally {
+      await rm(root, {recursive: true, force: true})
+    }
+  })
+
+  it.each(['partial', 'fully covered', 'custom path'] as const)('handles configured skill coverage: %s', async scenario => {
+    const root = await mkdtemp(join(tmpdir(), 'toolai-add-coverage-'))
+    const centralRoot = join(root, 'central')
+    const repoRoot = join(root, 'repos')
+    const repoPicker = 'What is the source repo path you would like to centralize skills from?'
+    const choice = (name: string) => ({name, value: name})
+    const seedSkill = async (dir: string, name: string) => {
+      await mkdir(dir, {recursive: true})
+      await writeFile(join(dir, 'SKILL.md'), `---\nname: ${name}\n---\n`)
+    }
+    const seedRepo = async (dir: string, ...names: string[]) => {
+      const repo = join(repoRoot, dir)
+      await mkdir(join(repo, '.git'), {recursive: true})
+      for (const name of names) await seedSkill(names.length === 1 ? repo : join(repo, 'skills', name), name)
+      return repo
+    }
+
+    try {
+      const standalone = join(centralRoot, 'team-review')
+      const bundle = join(centralRoot, 'workflows')
+      await seedSkill(standalone, 'team-review')
+      await seedSkill(join(bundle, 'team-check'), 'team-check')
+      await seedSkill(join(centralRoot, 'manual-folder'), 'manual')
+      await symlink('workflows/team-check', join(centralRoot, 'team-check'))
+      await symlink('workflows/team-missing', join(centralRoot, 'team-missing'))
+      await writeFile(join(standalone, '.centralize-config.json'), JSON.stringify({
+        mode: 'single-skill-direct-install', prefix: 'team', discoveredSkills: ['review'], installedSkills: ['team-review']
+      }))
+      await writeFile(join(bundle, '.centralize-config.json'), JSON.stringify({
+        mode: 'multi-skill-bundle-with-symlinks', prefix: 'team',
+        discoveredSkills: ['check', 'missing'], installedSkills: ['team-check', 'team-missing']
+      }))
+
+      const installed = await seedRepo('installed-standalone', 'review')
+      await seedRepo('installed-bundle', 'check', 'manual')
+      const available: string[] = []
+      if (scenario === 'partial') {
+        // Create these in reverse order; discovery should still sort the remaining choices.
+        const mixed = await seedRepo('z-mixed', 'check', 'missing')
+        const fresh = await seedRepo('a-fresh', 'fresh')
+        available.push(fresh, mixed)
+      }
+
+      const promptSelect = vi.fn().mockResolvedValueOnce('add')
+        .mockResolvedValueOnce(scenario === 'custom path' ? 'custom' : 'configured')
+      if (scenario === 'partial') promptSelect.mockResolvedValueOnce(available[0])
+      promptSelect.mockResolvedValueOnce('none')
+      const promptConfirm = vi.fn().mockResolvedValue(false)
+      const promptInput = vi.fn().mockResolvedValue(installed)
+      vi.doMock('../src/lib/centralize/prompts.js', async () => ({
+        ...await vi.importActual<typeof import('../src/lib/centralize/prompts.js')>('../src/lib/centralize/prompts.js'),
+        promptSelect, promptConfirm, promptInput
+      }))
+      vi.doMock('../src/lib/config/toolai-config.js', async () => ({
+        ...await vi.importActual<typeof import('../src/lib/config/toolai-config.js')>('../src/lib/config/toolai-config.js'),
+        getConfiguredSkillsRoot: vi.fn().mockResolvedValue(centralRoot),
+        getConfiguredCentralizeRepoRoots: vi.fn().mockResolvedValue([repoRoot])
+      }))
+      vi.doUnmock('../src/lib/centralize/inspect.js')
+
+      const {default: CentralizeSkills} = await import('../src/commands/centralize/skills.js')
+      const command = new CentralizeSkills([], {} as never)
+      const log = vi.spyOn(command, 'log').mockImplementation(() => undefined)
+      await command.run()
+
+      if (scenario === 'partial') {
+        expect(promptSelect).toHaveBeenCalledWith(repoPicker, available.map(choice))
+      } else {
+        expect(promptSelect.mock.calls.map(([message]) => message)).not.toContain(repoPicker)
+      }
+      if (scenario === 'fully covered') {
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('All skills from configured repos are already present'))
+        expect(promptConfirm.mock.calls).toEqual([[BACK_PROMPT, false]])
+      } else {
+        expect(promptConfirm).toHaveBeenCalledWith('Proceed with publish?')
+      }
+      if (scenario === 'custom path') expect(promptInput).toHaveBeenCalledWith('Enter the source repo path')
+    } finally {
+      vi.doUnmock('../src/lib/centralize/prompts.js')
+      vi.doUnmock('../src/lib/config/toolai-config.js')
       await rm(root, {recursive: true, force: true})
     }
   })
