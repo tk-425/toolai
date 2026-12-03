@@ -12,6 +12,9 @@ CLAUDE.md
 
 # Tool output
 graphify-out/
+.code-review-graph/
+.codegraph/
+.trail/
 
 # Tool config
 .mcp.json
@@ -35,7 +38,6 @@ CONTEXT.md
 # END MCPKIT
 
 # Tool state
-.codegraph/
 .devflow/
 .devflow-archive/
 .pipeline*/
