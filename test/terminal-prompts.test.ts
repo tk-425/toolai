@@ -1,18 +1,74 @@
+import {PassThrough, Writable} from 'node:stream'
+import {setImmediate as nextTurn} from 'node:timers/promises'
 import {describe, expect, it, vi} from 'vitest'
-import {withExplicitChoice, withPromptSpacing} from '../src/lib/terminal/prompts.js'
+import {selectExplicitly, withPromptSpacing} from '../src/lib/terminal/prompts.js'
 
-describe('withExplicitChoice', () => {
-  const choices = [{name: 'One', value: 'one'}, {name: 'Two', value: 'two'}]
+describe('selectExplicitly', () => {
+  const one = {name: 'One', value: 'one'}
+  const two = {name: 'Two', value: 'two'}
 
-  it('prepends a disabled hint without changing the actual choices', () => {
-    const result = withExplicitChoice(choices)
-    expect(result[0]).toMatchObject({name: 'Choose an option', disabled: true})
-    expect(result.slice(1)).toEqual(choices)
+  async function open(choices = [one, two], previous?: string) {
+    const input = new PassThrough()
+    const output = new Writable({write(_chunk, _encoding, done) { done() }})
+    const controller = new AbortController()
+    const answer = selectExplicitly({message: 'Pick a value', choices, default: previous}, {
+      input, output, signal: controller.signal
+    })
+    const settled = vi.fn()
+    void answer.then(settled, settled)
+    await nextTurn()
+    return {input, answer, settled, cancel: () => controller.abort()}
+  }
+
+  it.each(['\u001b[B', '2', 't'])('requires a real action before Enter (%j)', async navigation => {
+    const {input, answer, settled, cancel} = await open()
+    try {
+      input.write('\r\nz\r9\r')
+      await nextTurn()
+      expect(settled).not.toHaveBeenCalled()
+
+      input.write(navigation)
+      await nextTurn()
+      expect(settled).not.toHaveBeenCalled()
+      input.write('\r')
+      await expect(answer).resolves.toBe('two')
+    } finally {
+      cancel()
+    }
   })
 
-  it('preserves a restored choice and does not turn an empty list into a picker', () => {
-    expect(withExplicitChoice(choices, 'two')).toEqual(choices)
-    expect(withExplicitChoice([])).toEqual([])
+  it('requires a deliberate choice even if there is only one option', async () => {
+    const {input, answer, settled, cancel} = await open([one])
+    try {
+      input.write('\r')
+      await nextTurn()
+      expect(settled).not.toHaveBeenCalled()
+      input.write('\u001b[B\r')
+      await expect(answer).resolves.toBe('one')
+    } finally {
+      cancel()
+    }
+  })
+
+  it('accepts the choice restored by Back without requiring navigation again', async () => {
+    const {input, answer, cancel} = await open([one, two], 'two')
+    try {
+      input.write('\r')
+      await expect(answer).resolves.toBe('two')
+    } finally {
+      cancel()
+    }
+  })
+
+  it('cancels an unanswered menu on Ctrl+C and releases its input listener', async () => {
+    const {input, answer, cancel} = await open()
+    try {
+      input.write('\u0003')
+      await expect(answer).rejects.toThrow('SIGINT')
+      expect(input.listenerCount('keypress')).toBe(0)
+    } finally {
+      cancel()
+    }
   })
 })
 
