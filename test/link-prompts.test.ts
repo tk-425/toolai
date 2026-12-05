@@ -6,7 +6,20 @@ afterEach(() => {
 })
 
 describe('link prompts', () => {
-  it('adds count and guidance to checkbox prompts', async () => {
+  it('starts fresh scope and operation menus on a disabled choice', async () => {
+    const select = vi.fn().mockResolvedValueOnce('project').mockResolvedValueOnce('add')
+    vi.doMock('@inquirer/prompts', () => ({select}))
+    const {promptForScope, promptForOperation} = await import('../src/lib/link/prompts.js')
+
+    await expect(promptForScope()).resolves.toBe('project')
+    await expect(promptForOperation()).resolves.toBe('add')
+
+    for (const [config] of select.mock.calls) {
+      expect(config.choices[0]).toMatchObject({disabled: true})
+    }
+  })
+
+  it('requires a checked choice and adds count and guidance to checkbox prompts', async () => {
     const checkbox = vi.fn().mockResolvedValue([])
 
     vi.doMock('@inquirer/prompts', () => ({
@@ -23,7 +36,8 @@ describe('link prompts', () => {
 
     expect(checkbox).toHaveBeenCalledWith(expect.objectContaining({
       message: 'Select targets (11 available, use arrow keys to see more if needed) (Esc: go back)',
-      pageSize: 10
+      pageSize: 10,
+      required: true
     }), {signal: expect.any(AbortSignal)})
   })
 
@@ -73,7 +87,10 @@ describe('link prompts', () => {
     const listeners = process.stdin.listenerCount('keypress')
 
     const answer = promptForOperation('remove')
-    expect(select).toHaveBeenCalledWith(expect.objectContaining({default: 'remove'}), {signal: expect.any(AbortSignal)})
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({
+      default: 'remove',
+      choices: [{name: 'Add', value: 'add'}, {name: 'Remove', value: 'remove'}]
+    }), {signal: expect.any(AbortSignal)})
     process.stdin.emit('keypress', undefined, {name: 'escape', meta: true})
     await expect(answer).rejects.toBe(LINK_BACK)
     expect(process.stdin.listenerCount('keypress')).toBe(listeners)
