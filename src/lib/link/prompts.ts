@@ -1,5 +1,5 @@
 import {checkbox, confirm, select} from '@inquirer/prompts'
-import {withPromptSpacing} from '../terminal/prompts.js'
+import {withExplicitChoice, withPromptSpacing} from '../terminal/prompts.js'
 import type {Operation, Scope} from './types.js'
 import {formatExitMessage, formatExitOutput} from './theme.js'
 
@@ -50,10 +50,10 @@ export async function promptForScope(previous?: Scope): Promise<Scope> {
     return await withPromptSpacing(() => select<Scope>({
       message: 'Where would you like to manage links?',
       default: previous,
-      choices: [
+      choices: withExplicitChoice([
         {name: 'Project', value: 'project'},
         {name: 'Global', value: 'global'}
-      ]
+      ], previous)
     }))
   } catch (error) {
     if (isPromptCancel(error)) throw new PromptCancelled()
@@ -65,10 +65,10 @@ export function promptForOperation(previous?: Operation): Promise<Operation> {
   return withLinkBack(signal => select<Operation>({
     message: `What would you like to do?${BACK_HINT}`,
     default: previous,
-    choices: [
+    choices: withExplicitChoice([
       {name: 'Add', value: 'add'},
       {name: 'Remove', value: 'remove'}
-    ]
+    ], previous)
   }, {signal}))
 }
 
@@ -100,6 +100,7 @@ export function promptForMultiSelect(
   return withLinkBack(signal => checkbox({
     message: `${formatScrollableMessage(message, choices.length)}${BACK_HINT}`,
     choices: previous ? choices.map(choice => ({...choice, checked: previous.includes(choice.value)})) : choices,
-    pageSize: SCROLL_HINT_PAGE_SIZE
+    pageSize: SCROLL_HINT_PAGE_SIZE,
+    required: true
   }, {signal}))
 }
