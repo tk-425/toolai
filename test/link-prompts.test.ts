@@ -6,7 +6,7 @@ afterEach(() => {
 })
 
 describe('link prompts', () => {
-  it('starts fresh scope and operation menus on a disabled choice', async () => {
+  it('offers only the real scope and operation choices', async () => {
     const select = vi.fn().mockResolvedValueOnce('project').mockResolvedValueOnce('add')
     vi.doMock('@inquirer/prompts', () => ({select}))
     const {promptForScope, promptForOperation} = await import('../src/lib/link/prompts.js')
@@ -14,9 +14,10 @@ describe('link prompts', () => {
     await expect(promptForScope()).resolves.toBe('project')
     await expect(promptForOperation()).resolves.toBe('add')
 
-    for (const [config] of select.mock.calls) {
-      expect(config.choices[0]).toMatchObject({disabled: true})
-    }
+    expect(select.mock.calls.map(([config]) => config.choices)).toEqual([
+      [{name: 'Project', value: 'project'}, {name: 'Global', value: 'global'}],
+      [{name: 'Add', value: 'add'}, {name: 'Remove', value: 'remove'}]
+    ])
   })
 
   it('requires a checked choice and adds count and guidance to checkbox prompts', async () => {
