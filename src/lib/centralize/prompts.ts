@@ -1,6 +1,6 @@
 import {checkbox, confirm, input, select} from '@inquirer/prompts'
 import {isPromptCancel, PromptCancelled} from '../link/prompts.js'
-import {withPromptSpacing} from '../terminal/prompts.js'
+import {withExplicitChoice, withPromptSpacing} from '../terminal/prompts.js'
 import type {CentralizeMode, Choice, LayoutChoice, RemovalTarget, RemovalTargetValue, RepoSelectionMode} from './types.js'
 
 const SCROLL_HINT_PAGE_SIZE = 10
@@ -94,7 +94,7 @@ export async function promptSelect<T extends string>(message: string, choices: A
   try {
     return await withPromptSpacing(() => select({
       message: formatScrollableMessage(message, choices.length),
-      choices,
+      choices: withExplicitChoice(choices),
       pageSize: SCROLL_HINT_PAGE_SIZE
     }))
   } catch (error) {

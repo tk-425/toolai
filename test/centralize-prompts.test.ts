@@ -28,6 +28,7 @@ describe('centralize prompts', () => {
       message: 'Which centralized install would you like to update? (12 available, use arrow keys to see more if needed)',
       pageSize: 10
     }))
+    expect(select.mock.calls[0][0].choices[0]).toMatchObject({disabled: true})
   })
 
   it('builds mode choices including local refresh and two-level removal choices', async () => {

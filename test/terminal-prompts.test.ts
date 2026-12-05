@@ -1,5 +1,20 @@
 import {describe, expect, it, vi} from 'vitest'
-import {withPromptSpacing} from '../src/lib/terminal/prompts.js'
+import {withExplicitChoice, withPromptSpacing} from '../src/lib/terminal/prompts.js'
+
+describe('withExplicitChoice', () => {
+  const choices = [{name: 'One', value: 'one'}, {name: 'Two', value: 'two'}]
+
+  it('prepends a disabled hint without changing the actual choices', () => {
+    const result = withExplicitChoice(choices)
+    expect(result[0]).toMatchObject({name: 'Choose an option', disabled: true})
+    expect(result.slice(1)).toEqual(choices)
+  })
+
+  it('preserves a restored choice and does not turn an empty list into a picker', () => {
+    expect(withExplicitChoice(choices, 'two')).toEqual(choices)
+    expect(withExplicitChoice([])).toEqual([])
+  })
+})
 
 describe('withPromptSpacing', () => {
   it('writes one newline only after the TTY prompt is answered', async () => {
