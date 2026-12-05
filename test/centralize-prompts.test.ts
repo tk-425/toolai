@@ -19,16 +19,14 @@ describe('centralize prompts', () => {
 
     const {promptSelect} = await import('../src/lib/centralize/prompts.js')
 
-    await promptSelect(
-      'Which centralized install would you like to update?',
-      Array.from({length: 12}, (_, index) => ({name: `Install ${index}`, value: `install-${index}` as const}))
-    )
+    const choices = Array.from({length: 12}, (_, index) => ({name: `Install ${index}`, value: `install-${index}`}))
+    await promptSelect('Which centralized install would you like to update?', choices)
 
     expect(select).toHaveBeenCalledWith(expect.objectContaining({
       message: 'Which centralized install would you like to update? (12 available, use arrow keys to see more if needed)',
+      choices,
       pageSize: 10
-    }))
-    expect(select.mock.calls[0][0].choices[0]).toMatchObject({disabled: true})
+    }), expect.objectContaining({input: expect.anything()}))
   })
 
   it('builds mode choices including local refresh and two-level removal choices', async () => {

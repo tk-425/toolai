@@ -1,5 +1,5 @@
-import {checkbox, confirm, select} from '@inquirer/prompts'
-import {withExplicitChoice, withPromptSpacing} from '../terminal/prompts.js'
+import {checkbox, confirm} from '@inquirer/prompts'
+import {selectExplicitly, withPromptSpacing} from '../terminal/prompts.js'
 import type {Operation, Scope} from './types.js'
 import {formatExitMessage, formatExitOutput} from './theme.js'
 
@@ -47,13 +47,13 @@ function formatScrollableMessage(message: string, choiceCount: number): string {
 
 export async function promptForScope(previous?: Scope): Promise<Scope> {
   try {
-    return await withPromptSpacing(() => select<Scope>({
+    return await withPromptSpacing(() => selectExplicitly<Scope>({
       message: 'Where would you like to manage links?',
       default: previous,
-      choices: withExplicitChoice([
+      choices: [
         {name: 'Project', value: 'project'},
         {name: 'Global', value: 'global'}
-      ], previous)
+      ]
     }))
   } catch (error) {
     if (isPromptCancel(error)) throw new PromptCancelled()
@@ -62,13 +62,13 @@ export async function promptForScope(previous?: Scope): Promise<Scope> {
 }
 
 export function promptForOperation(previous?: Operation): Promise<Operation> {
-  return withLinkBack(signal => select<Operation>({
+  return withLinkBack(signal => selectExplicitly<Operation>({
     message: `What would you like to do?${BACK_HINT}`,
     default: previous,
-    choices: withExplicitChoice([
+    choices: [
       {name: 'Add', value: 'add'},
       {name: 'Remove', value: 'remove'}
-    ], previous)
+    ]
   }, {signal}))
 }
 
