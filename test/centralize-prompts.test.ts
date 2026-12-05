@@ -26,7 +26,7 @@ describe('centralize prompts', () => {
       message: 'Which centralized install would you like to update? (12 available, use arrow keys to see more if needed)',
       choices,
       pageSize: 10
-    }), expect.objectContaining({input: expect.anything()}))
+    }))
   })
 
   it('builds mode choices including local refresh and two-level removal choices', async () => {
