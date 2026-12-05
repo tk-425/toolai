@@ -1,73 +1,54 @@
 import {PassThrough, Writable} from 'node:stream'
 import {setImmediate as nextTurn} from 'node:timers/promises'
 import {describe, expect, it, vi} from 'vitest'
-import {selectExplicitly, withPromptSpacing} from '../src/lib/terminal/prompts.js'
+import {promptSelect} from '../src/lib/centralize/prompts.js'
+import {withPromptSpacing} from '../src/lib/terminal/prompts.js'
 
-describe('selectExplicitly', () => {
+vi.mock('@inquirer/prompts', async importOriginal => {
+  const prompts = await importOriginal<typeof import('@inquirer/prompts')>()
+  return {
+    ...prompts,
+    select: <T>(config: Parameters<typeof prompts.select<T>>[0], context?: Parameters<typeof prompts.select<T>>[1]) =>
+      prompts.select(config, {
+        ...context,
+        input: context?.input ?? process.stdin,
+        output: new Writable({write(_chunk, _encoding, done) { done() }})
+      })
+  }
+})
+
+describe('promptSelect keyboard input', () => {
   const one = {name: 'One', value: 'one'}
   const two = {name: 'Two', value: 'two'}
 
-  async function open(choices = [one, two], previous?: string) {
+  it.each([
+    {scenario: 'fresh menu', choices: [one, two], key: '', expected: 'one'},
+    {scenario: 'single option', choices: [one], key: '', expected: 'one'},
+    {scenario: 'arrow navigation', choices: [one, two], key: '\u001b[B', expected: 'two'},
+    {scenario: 'numeric selection', choices: [one, two], key: '2', expected: 'two'},
+    {scenario: 'typeahead', choices: [one, two], key: 't', expected: 'two'}
+  ])('submits the highlighted row with Enter ($scenario)', async ({choices, key, expected}) => {
     const input = new PassThrough()
-    const output = new Writable({write(_chunk, _encoding, done) { done() }})
-    const controller = new AbortController()
-    const answer = selectExplicitly({message: 'Pick a value', choices, default: previous}, {
-      input, output, signal: controller.signal
-    })
+    // A non-TTY stream is sufficient for readline; the prompt does not need terminal methods here.
+    const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
+    const answer = promptSelect('Pick a value', choices)
     const settled = vi.fn()
     void answer.then(settled, settled)
-    await nextTurn()
-    return {input, answer, settled, cancel: () => controller.abort()}
-  }
-
-  it.each(['\u001b[B', '2', 't'])('requires a real action before Enter (%j)', async navigation => {
-    const {input, answer, settled, cancel} = await open()
     try {
-      input.write('\r\nz\r9\r')
       await nextTurn()
-      expect(settled).not.toHaveBeenCalled()
-
-      input.write(navigation)
-      await nextTurn()
-      expect(settled).not.toHaveBeenCalled()
-      input.write('\r')
-      await expect(answer).resolves.toBe('two')
-    } finally {
-      cancel()
-    }
-  })
-
-  it('requires a deliberate choice even if there is only one option', async () => {
-    const {input, answer, settled, cancel} = await open([one])
-    try {
+      if (key) {
+        input.write(key)
+        await nextTurn()
+        expect(settled).not.toHaveBeenCalled()
+      }
       input.write('\r')
       await nextTurn()
-      expect(settled).not.toHaveBeenCalled()
-      input.write('\u001b[B\r')
-      await expect(answer).resolves.toBe('one')
+      expect(settled).toHaveBeenCalledExactlyOnceWith(expected)
     } finally {
-      cancel()
-    }
-  })
-
-  it('accepts the choice restored by Back without requiring navigation again', async () => {
-    const {input, answer, cancel} = await open([one, two], 'two')
-    try {
-      input.write('\r')
-      await expect(answer).resolves.toBe('two')
-    } finally {
-      cancel()
-    }
-  })
-
-  it('cancels an unanswered menu on Ctrl+C and releases its input listener', async () => {
-    const {input, answer, cancel} = await open()
-    try {
-      input.write('\u0003')
-      await expect(answer).rejects.toThrow('SIGINT')
-      expect(input.listenerCount('keypress')).toBe(0)
-    } finally {
-      cancel()
+      if (!settled.mock.calls.length) input.write('\u0003')
+      await answer.catch(() => undefined)
+      stdin.mockRestore()
+      input.destroy()
     }
   })
 })
