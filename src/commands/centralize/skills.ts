@@ -210,6 +210,7 @@ async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
     .filter(install => updateAvailableByRoot.get(install.installedRoot))
     .sort(compareCentralizedInstallChoices)
   if (updateCandidates.length === 0) {
+    if (configuredRepoRoots.length > 0) command.log('')
     command.log(formatWarning('No updates were found in local tracking branches.'))
     return 'no-chooser'
   }
