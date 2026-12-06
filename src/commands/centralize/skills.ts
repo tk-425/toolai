@@ -24,7 +24,7 @@ import {
   runPublish,
   runRefresh
 } from '../../lib/centralize/scripts.js'
-import {getConfiguredCentralizeRepoRoots, getConfiguredSkillsRoot} from '../../lib/config/toolai-config.js'
+import {getConfiguredSkillsRoot} from '../../lib/config/toolai-config.js'
 import {ToolaiConfigError} from '../../lib/config/toolai-config.js'
 import {
   buildModeChoices,
@@ -38,7 +38,7 @@ import {
 } from '../../lib/centralize/prompts.js'
 import {verifyConfigPresence, verifyInstallContentMatchesSource} from '../../lib/centralize/verify.js'
 import {getCancelMessage, PromptCancelled} from '../../lib/link/prompts.js'
-import {formatExitOutput, formatFieldLabel, formatFieldValue, formatPathValue, formatSectionLabel, formatSuccess, formatWarning} from '../../lib/link/theme.js'
+import {formatExitOutput, formatFieldValue, formatPathValue, formatSectionLabel, formatSuccess, formatWarning} from '../../lib/link/theme.js'
 import {withSpinner} from '../../lib/terminal/spinner.js'
 
 async function pathExists(candidate: string): Promise<boolean> {
@@ -84,21 +84,6 @@ function normalizePrefix(prefix?: string): string {
   return prefix.endsWith('-') ? prefix : `${prefix}-`
 }
 
-function getSourceRepoDisplayPath(sourceRepo: string, configuredRepoRoots: string[] = []): string {
-  if (configuredRepoRoots.length === 0) return sourceRepo
-
-  const resolvedSourceRepo = resolvePath(sourceRepo)
-  const configuredRepoRoot = configuredRepoRoots
-    .map(resolvePath)
-    .find(root => {
-      const relativePath = path.relative(root, resolvedSourceRepo)
-      return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath))
-    })
-  if (!configuredRepoRoot) return sourceRepo
-  const relativeSourceRepo = path.relative(configuredRepoRoot, resolvedSourceRepo)
-  return relativeSourceRepo ? `/${relativeSourceRepo.split(path.sep).join('/')}` : sourceRepo
-}
-
 type CentralizedInstall = Awaited<ReturnType<typeof listCentralizedInstalls>>[number]
 
 function compareCentralizedInstallChoices(a: CentralizedInstall, b: CentralizedInstall): number {
@@ -110,26 +95,11 @@ function resolveInstallSourceRepo(install: CentralizedInstall): Promise<string> 
   return resolveCentralizedSourceRepo(install.installedRoot).catch(() => resolvePath(install.sourceRepo))
 }
 
-// Keep the picker local; fetch and recover the source path only after selection.
-async function checkInstallUpdates(installs: CentralizedInstall[]): Promise<Map<string, boolean>> {
-  const sourceRepos = installs.map(install => resolvePath(install.sourceRepo))
-  const repos = [...new Set(sourceRepos)]
-  const statuses = await Promise.all(repos.map(repo => inspectUpstreamStatus(repo, {fetch: false})))
-  const behindByRepo = new Map(repos.map((repo, index) => [repo, statuses[index]?.state === 'behind']))
-  return new Map(installs.map((install, index) => [install.installedRoot, behindByRepo.get(sourceRepos[index]) ?? false]))
-}
-
-function formatCentralizedInstallChoice(input: {
-  kind: 'bundle' | 'standalone'
-  name: string
-  prefix: string
-  sourceRepo: string
-  configuredRepoRoots?: string[]
-}): string {
+function formatCentralizedInstallChoice(input: CentralizedInstall): string {
   const kindLabel = input.kind === 'bundle' ? pc.cyan('[Bundle]') : pc.yellow('[Standalone]')
   const nameLabel = pc.bold(input.name)
   const prefixLabel = `prefix: "${input.prefix || ''}"`
-  const sourceRepoLabel = formatPathValue(getSourceRepoDisplayPath(input.sourceRepo, input.configuredRepoRoots))
+  const sourceRepoLabel = formatPathValue(input.sourceRepo)
   return `${kindLabel} ${nameLabel} ${pc.dim(prefixLabel)} ${sourceRepoLabel}`
 }
 
@@ -197,36 +167,36 @@ async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
     return 'no-chooser'
   }
 
-  let configuredRepoRoots: string[] = []
-  try {
-    configuredRepoRoots = await getConfiguredCentralizeRepoRoots()
-    command.log(`${formatFieldLabel('Default')} ${formatPathValue(configuredRepoRoots[0])}`)
-  } catch (error) {
-    if (!(error instanceof ToolaiConfigError)) throw error
+  const sources = await withSpinner('Resolving installed sources', () => Promise.all(installs.map(async install => ({
+    ...install,
+    sourceRepo: await resolveInstallSourceRepo(install)
+  }))))
+  const sourceRepos = [...new Set(sources.map(install => install.sourceRepo))]
+  // Cached tracking refs can match HEAD while the remotes have new commits.
+  const statuses = await withSpinner('Checking upstream for installed sources', () => Promise.all(sourceRepos.map(async repo =>
+    [repo, await inspectUpstreamStatus(repo)] as const
+  )))
+  const statusByRepo = new Map(statuses)
+  for (const [repo, status] of statuses) {
+    if (status.state === 'check_failed') command.log(formatWarning(`Could not check upstream for ${formatPathValue(repo)}.`))
   }
 
-  const updateAvailableByRoot = await withSpinner('Checking local tracking branches', () => checkInstallUpdates(installs))
-  const updateCandidates = installs
-    .filter(install => updateAvailableByRoot.get(install.installedRoot))
-    .sort(compareCentralizedInstallChoices)
-  if (updateCandidates.length === 0) {
-    if (configuredRepoRoots.length > 0) command.log('')
-    command.log(formatWarning('No updates were found in local tracking branches.'))
+  const candidates = sources.filter(install => statusByRepo.get(install.sourceRepo)?.state === 'behind')
+  if (candidates.length === 0) {
+    command.log(formatWarning('No upstream updates were confirmed.'))
     return 'no-chooser'
   }
 
   const selectedRoot = await promptSelect(
     'Which centralized install would you like to update?',
-    updateCandidates.map(install => ({
-      name: formatCentralizedInstallChoice({...install, configuredRepoRoots}),
+    candidates.sort(compareCentralizedInstallChoices).map(install => ({
+      name: formatCentralizedInstallChoice(install),
       value: install.installedRoot
     }))
   )
 
-  const selected = updateCandidates.find(install => install.installedRoot === selectedRoot)
-  if (!selected) return 'after-prompt'
-
-  const selectedInstall = {...selected, sourceRepo: await resolveInstallSourceRepo(selected)}
+  const selectedInstall = candidates.find(install => install.installedRoot === selectedRoot)
+  if (!selectedInstall) return 'after-prompt'
 
   const sourceInspection = await withSpinner('Inspecting source repo', () => inspectRepo(selectedInstall.sourceRepo)).catch(() => undefined)
   if (sourceInspection?.isGitRepo && sourceInspection.hasWorkingTreeChanges) {
@@ -234,31 +204,24 @@ async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
     return 'after-output'
   }
 
-  const storedConfig = await readStoredCentralizeConfig(selected.installedRoot).catch(() => null)
+  const storedConfig = await readStoredCentralizeConfig(selectedInstall.installedRoot).catch(() => null)
   if (!storedConfig) {
     command.log(formatWarning('Could not load the stored centralized install config.'))
     return 'after-output'
   }
 
   if (sourceInspection?.isGitRepo) {
-    const upstreamStatus = await withSpinner('Checking source repo updates', () => inspectUpstreamStatus(selectedInstall.sourceRepo))
-    if (upstreamStatus.state === 'no_upstream') {
-      command.log(formatWarning('Source repo has no upstream tracking branch. Using local source repo for preview.'))
-    } else if (upstreamStatus.state === 'check_failed') {
-      command.log(formatWarning(`Could not check remote updates for source repo. Using local source repo for preview. ${upstreamStatus.message ?? ''}`.trim()))
-    } else if (upstreamStatus.state === 'behind') {
-      command.log(formatSectionLabel('Source status'))
-      command.log(formatFieldValue(`Remote updates are available (${upstreamStatus.behindCount} commit${upstreamStatus.behindCount === 1 ? '' : 's'} behind).`))
+    const behindCount = statusByRepo.get(selectedInstall.sourceRepo)?.behindCount
+    command.log(formatSectionLabel('Source status'))
+    command.log(formatFieldValue(behindCount === undefined
+      ? 'Remote updates are available.'
+      : `Remote updates are available (${behindCount} commit${behindCount === 1 ? '' : 's'} behind).`))
 
-      const shouldPull = await promptConfirm('Pull latest changes from the source repo before previewing centralized changes?')
-      if (!shouldPull) return 'after-prompt'
+    const shouldPull = await promptConfirm('Pull latest changes from the source repo before previewing centralized changes?')
+    if (!shouldPull) return 'after-prompt'
 
-      const pullOutput = await withSpinner('Pulling latest source changes', () => pullLatest(selectedInstall.sourceRepo))
-      if (pullOutput) command.log(pullOutput)
-    } else if (upstreamStatus.state === 'up_to_date') {
-      command.log(formatSectionLabel('Source status'))
-      command.log(formatFieldValue('Source repo is already up to date with remote.'))
-    }
+    const pullOutput = await withSpinner('Pulling latest source changes', () => pullLatest(selectedInstall.sourceRepo))
+    if (pullOutput) command.log(pullOutput)
   }
 
   return previewAndSyncInstall(command, selectedInstall, storedConfig, 'update')
@@ -319,7 +282,9 @@ async function previewAndSyncInstall(
   printLines(command.log.bind(command), formatPreviewSummary(selectedInstall, finalPreview, diff))
 
   if (diff.added.length === 0 && diff.removed.length === 0 && contentChangedSkills.length === 0) {
-    command.log(formatSuccess('Source repo checked. Centralized install unchanged.'))
+    command.log(formatSuccess(action === 'refresh'
+      ? 'Centralized install matches local source. No upstream check was performed.'
+      : 'Source repo checked. Centralized install unchanged.'))
     return 'after-output'
   }
 

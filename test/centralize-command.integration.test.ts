@@ -189,7 +189,7 @@ describe('centralize skills command', () => {
     }
   })
 
-  it('does not re-preview after pull when the repo is already up to date', async () => {
+  it('does not offer an install that is already up to date after fetching', async () => {
     const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-update-noop-'))
     const installRoot = join(root, 'agent-skills')
 
@@ -236,9 +236,7 @@ describe('centralize skills command', () => {
         sourceRepo: '/repo/vercel-labs/agent-skills',
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn()
-        .mockResolvedValueOnce(CACHED_BEHIND)
-        .mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
+      inspectUpstreamStatus: vi.fn().mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn().mockResolvedValue('Already up to date.'),
       runPublish: vi.fn(),
@@ -259,22 +257,20 @@ describe('centralize skills command', () => {
 
       await command.run()
 
-      expect(runRefresh).toHaveBeenCalledTimes(1)
-      expect(promptConfirm).toHaveBeenCalledTimes(1)
-      expect(promptConfirm).toHaveBeenCalledWith('Would you like to go back to the list again?', false)
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('Source repo is already up to date with remote'))
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('Centralized install unchanged'))
-      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Already up to date.'))
+      expect(promptSelect).toHaveBeenCalledTimes(1)
+      expect(promptConfirm).not.toHaveBeenCalled()
+      expect(runRefresh).not.toHaveBeenCalled()
+      expect(log).toHaveBeenCalledWith('No upstream updates were confirmed.')
     } finally {
       await rm(root, {recursive: true, force: true})
     }
   })
 
-  it('shows the configured repo root once and shortens update choices under that root', async () => {
+  it('shows the stored source path instead of a configured default', async () => {
     const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-display-'))
     const installRoot = join(root, 'agent-skills')
-    const configuredRepoRoot = '/Users/terrykang/Documents/Github-Repo/+Synced-Skills'
-    const sourceRepo = `${configuredRepoRoot}/vercel-labs/agent-skills`
+    const configuredRepoRoot = '/configured/skills'
+    const sourceRepo = '/ssd/skills/vercel-labs/agent-skills'
 
     await mkdir(installRoot, {recursive: true})
     await writeFile(
@@ -304,7 +300,7 @@ describe('centralize skills command', () => {
       const actual = await vi.importActual<typeof import('../src/lib/config/toolai-config.js')>('../src/lib/config/toolai-config.js')
       return {
         ...actual,
-        getConfiguredCentralizeRepoRoot: vi.fn().mockResolvedValue(configuredRepoRoot),
+        getConfiguredCentralizeRepoRoots: vi.fn().mockResolvedValue([configuredRepoRoot]),
         getConfiguredSkillsRoot: vi.fn().mockResolvedValue('/central/skills')
       }
     })
@@ -324,7 +320,7 @@ describe('centralize skills command', () => {
         sourceRepo,
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn().mockResolvedValueOnce(CACHED_BEHIND).mockResolvedValue({state: 'no_upstream'}),
+      inspectUpstreamStatus: vi.fn().mockResolvedValue(CACHED_BEHIND),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
@@ -354,15 +350,15 @@ describe('centralize skills command', () => {
 
       await command.run()
 
-      expect(log).toHaveBeenCalledWith(expect.stringContaining(configuredRepoRoot))
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('no upstream tracking branch'))
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining(configuredRepoRoot))
+      expect(log).toHaveBeenCalledWith('Remote updates are available (1 commit behind).')
       expect(promptSelect).toHaveBeenNthCalledWith(
         2,
         'Which centralized install would you like to update?',
         expect.arrayContaining([
           expect.objectContaining({
             value: installRoot,
-            name: expect.stringContaining('/vercel-labs/agent-skills')
+            name: expect.stringContaining(sourceRepo)
           })
         ])
       )
@@ -449,7 +445,7 @@ describe('centralize skills command', () => {
     }))
     vi.doMock('../src/lib/centralize/engine.js', async () => {
       const actual = await vi.importActual<typeof import('../src/lib/centralize/engine.js')>('../src/lib/centralize/engine.js')
-      return {...actual, resolveCentralizedSourceRepo: vi.fn().mockResolvedValue('/repo/alpha-bundle')}
+      return {...actual, resolveCentralizedSourceRepo: vi.fn(async (installedRoot: string) => installs.find(install => install.installedRoot === installedRoot)?.sourceRepo)}
     })
     vi.doMock('../src/lib/centralize/inspect.js', async () => {
       const actual = await vi.importActual<typeof import('../src/lib/centralize/inspect.js')>('../src/lib/centralize/inspect.js')
@@ -482,7 +478,7 @@ describe('centralize skills command', () => {
     }
   })
 
-  it('opens the update picker without waiting for an upstream fetch', async () => {
+  it('waits for a fresh fetch before deciding which installs to offer', async () => {
     const {promisify} = await import('node:util')
     const repo = '/repo/orca'
     const install = {
@@ -490,6 +486,7 @@ describe('centralize skills command', () => {
     }
     let reportFirst!: (event: 'picker' | 'fetch') => void
     let releaseFetch!: () => void
+    let fetched = false
     const first = new Promise<'picker' | 'fetch'>(resolve => { reportFirst = resolve })
     const fetch = new Promise<void>(resolve => { releaseFetch = resolve })
     const stopAtPicker = new Error('stop after picker opens')
@@ -505,8 +502,9 @@ describe('centralize skills command', () => {
           if (args.includes('fetch')) {
             reportFirst('fetch')
             await fetch
+            fetched = true
           }
-          return {stdout: args.includes('rev-parse') ? 'origin/main\n' : '0\t1\n', stderr: ''}
+          return {stdout: args.includes('rev-parse') ? 'origin/main\n' : `0\t${fetched ? 1 : 0}\n`, stderr: ''}
         }
       })
     }))
@@ -532,7 +530,7 @@ describe('centralize skills command', () => {
       const firstEvent = await Promise.race([first, run])
       releaseFetch()
       expect(await run).toBe(stopAtPicker)
-      expect(firstEvent).toBe('picker')
+      expect(firstEvent).toBe('fetch')
     } finally {
       releaseFetch()
       vi.doUnmock('node:child_process')
@@ -542,7 +540,7 @@ describe('centralize skills command', () => {
     }
   })
 
-  it('only lists installs behind cached upstream without markers, checking each repo once without fetching', async () => {
+  it('filters by fresh upstream status, shares source checks, and reports failures', async () => {
     const installs = [
       {kind: 'bundle', mode: 'multi-skill-bundle-with-symlinks', name: 'alpha-bundle', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha-bundle'},
       {kind: 'standalone', mode: 'single-skill-direct-install', name: 'alpha', prefix: '', sourceRepo: '/repo/alpha', installedRoot: '/central/alpha'},
@@ -550,12 +548,6 @@ describe('centralize skills command', () => {
       {kind: 'standalone', mode: 'single-skill-direct-install', name: 'zeta', prefix: '', sourceRepo: '/repo/zeta', installedRoot: '/central/zeta'},
       {kind: 'standalone', mode: 'single-skill-direct-install', name: 'local', prefix: '', sourceRepo: '/repo/local', installedRoot: '/central/local'}
     ]
-    const statusByRepo: Record<string, unknown> = {
-      '/repo/alpha': {state: 'behind', behindCount: 2, upstreamRef: 'origin/main'},
-      '/repo/gamma': {state: 'check_failed', message: 'offline'},
-      '/repo/zeta': {state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'},
-      '/repo/local': {state: 'no_upstream'}
-    }
     let listedChoices: Array<{name: string}> = []
     const promptSelect = vi.fn()
       .mockResolvedValueOnce('update')
@@ -563,7 +555,12 @@ describe('centralize skills command', () => {
         listedChoices = choices
         throw new Error('stop after list')
       })
-    const inspectUpstreamStatus = vi.fn(async (repo: string) => statusByRepo[repo])
+    const inspectUpstreamStatus = vi.fn(async (repo: string) => {
+      if (repo === '/repo/alpha') return CACHED_BEHIND
+      if (repo === '/repo/gamma') return {state: 'check_failed', message: 'offline'}
+      if (repo === '/repo/local') return {state: 'no_upstream'}
+      return {state: 'up_to_date'}
+    })
 
     vi.doMock('../src/lib/centralize/prompts.js', () => ({
       promptSelect,
@@ -591,16 +588,14 @@ describe('centralize skills command', () => {
 
     const commandModule = await import('../src/commands/centralize/skills.js')
     const command = new commandModule.default([], {} as never)
-    vi.spyOn(command, 'log').mockImplementation(() => undefined)
+    const log = vi.spyOn(command, 'log').mockImplementation(() => undefined)
 
     await expect(command.run()).rejects.toThrow('stop after list')
 
     expect(inspectUpstreamStatus.mock.calls).toEqual([
-      ['/repo/alpha', {fetch: false}],
-      ['/repo/gamma', {fetch: false}],
-      ['/repo/zeta', {fetch: false}],
-      ['/repo/local', {fetch: false}]
+      ['/repo/alpha'], ['/repo/gamma'], ['/repo/zeta'], ['/repo/local']
     ])
+    expect(log).toHaveBeenCalledWith('Could not check upstream for /repo/gamma.')
     expect(listedChoices.map(choice => choice.name)).toEqual([
       '[Bundle] alpha-bundle prefix: "" /repo/alpha',
       '[Standalone] alpha prefix: "" /repo/alpha'
@@ -715,7 +710,7 @@ describe('centralize skills command', () => {
     const promptSelect = vi.fn()
       .mockResolvedValueOnce('update')
       .mockResolvedValueOnce(installRoot)
-    const promptConfirm = vi.fn().mockResolvedValueOnce(true)
+    const promptConfirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(true)
     const runRefresh = vi.fn()
       .mockResolvedValueOnce(JSON.stringify({
         mode: 'multi-skill-bundle-with-symlinks',
@@ -745,9 +740,7 @@ describe('centralize skills command', () => {
         sourceRepo: '/repo/ui-ux-pro-max-skill',
         installedRoot: installRoot
       }]),
-      inspectUpstreamStatus: vi.fn()
-        .mockResolvedValueOnce(CACHED_BEHIND)
-        .mockResolvedValue({state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'}),
+      inspectUpstreamStatus: vi.fn().mockResolvedValue(CACHED_BEHIND),
       parsePublishPreview: (output: string) => JSON.parse(output),
       pullLatest: vi.fn(),
       runPublish: vi.fn(),
