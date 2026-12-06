@@ -181,11 +181,10 @@ Four modes:
 7. Publish with post-publish verification
 
 **Update existing** — walks through:
-1. Select an install whose source repo is behind its locally recorded upstream. The picker does not fetch and exits if none qualify.
-2. Fetch and check upstream for the selected source repo only.
-3. Optionally pull latest from source
-4. Preview diff (added/removed skills)
-5. Apply update with verification
+1. Fetch once per distinct resolved source path, even when the cached tracking branch matches the local checkout. Report failed checks separately.
+2. Select an install whose source is confirmed behind its upstream. The picker shows the resolved source paths.
+3. Confirm the pull before previewing added, removed, and updated skills.
+4. Confirm the install update and verify the centralized copy.
 
 **Refresh from local source** — use this after pulling the source repo yourself, or to sync uncommitted changes already on disk. Select a registered install, review the added, removed, and updated skills, then confirm to apply and verify the refresh. This option does not check upstream, fetch, or pull.
 

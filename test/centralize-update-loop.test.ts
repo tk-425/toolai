@@ -33,7 +33,7 @@ async function runInstallScenario(input: {
   proceed?: boolean
   dirtySource?: boolean
   noInstalls?: boolean
-  noUpdates?: boolean
+  remoteUpdate?: boolean
   backAnswers: BackAnswer[]
 }) {
   const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-loop-'))
@@ -86,11 +86,12 @@ async function runInstallScenario(input: {
       })
     : '')
 
+  let pulled = false
   const inspectUpstreamStatus = vi.fn(async (_repo: string, options?: {fetch?: boolean}) =>
-    options?.fetch === false && !input.noUpdates
+    (input.remoteUpdate ? options?.fetch !== false && !pulled : true)
       ? {state: 'behind', behindCount: 1, upstreamRef: 'origin/main'}
       : {state: 'up_to_date', behindCount: 0, upstreamRef: 'origin/main'})
-  const pullLatest = vi.fn()
+  const pullLatest = vi.fn(async () => { pulled = true })
   const verifyInstallContentMatchesSource = vi.fn().mockResolvedValue({ok: true, checkedPaths: [installRoot], failures: []})
   vi.doMock('../src/lib/centralize/prompts.js', () => ({
     promptSelect,
@@ -168,7 +169,6 @@ describe('centralize refresh from local source', () => {
       previewSkills: ['vercel-a', 'vercel-new'],
       contentChangedSkills: ['vercel-a', 'vercel-new'],
       dirtySource: true,
-      noUpdates: true,
       backAnswers: []
     })
     const {installRoot, promptSelect, promptConfirm, runRefresh, logs} = scenario
@@ -217,7 +217,7 @@ describe('centralize refresh from local source', () => {
       mode: 'refresh', previewSkills: ['vercel-a'], backAnswers: [false]
     })
 
-    expect(logsAtBack[0]?.slice(-2)).toEqual(['Source repo checked. Centralized install unchanged.', ''])
+    expect(logsAtBack[0]?.slice(-2)).toEqual(['Centralized install matches local source. No upstream check was performed.', ''])
     expect(promptConfirm).toHaveBeenCalledExactlyOnceWith(BACK_PROMPT, false)
     expect(runRefresh).toHaveBeenCalledExactlyOnceWith(installRoot, true)
     expect(logs.slice(logsAtBack[0].length)).toEqual(['\nGoodbye.'])
@@ -301,13 +301,27 @@ describe('centralize update loop', () => {
     expect(logs.at(-1)).toBe('\nGoodbye.')
   })
 
-  it('reports no available updates without opening the picker', async () => {
-    const {logs, promptSelect, promptConfirm, runRefresh} = await runInstallScenario({noUpdates: true, backAnswers: []})
+  it('finds updates despite a stale tracking ref, then hides the synced install', async () => {
+    const {logs, installRoot, promptSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest} =
+      await runInstallScenario({remoteUpdate: true, backAnswers: [true, false]})
 
-    expect(logs).toContain('No updates were found in local tracking branches.')
-    expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(0)
-    expect(promptConfirm).not.toHaveBeenCalled()
-    expect(runRefresh).not.toHaveBeenCalled()
+    expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(1)
+    expect(inspectUpstreamStatus.mock.calls).toEqual([
+      ['/repo/vercel-labs/agent-skills'],
+      ['/repo/vercel-labs/agent-skills']
+    ])
+    expect(inspectUpstreamStatus.mock.invocationCallOrder[0]).toBeLessThan(promptSelect.mock.invocationCallOrder[1])
+    expect(logs).toContain('Remote updates are available (1 commit behind).')
+    expect(logs).toContain('No upstream updates were confirmed.')
+    expect(promptConfirm.mock.calls).toEqual([
+      ['Pull latest changes from the source repo before previewing centralized changes?'],
+      [PROCEED_PROMPT],
+      [BACK_PROMPT, false]
+    ])
+    expect(pullLatest).toHaveBeenCalledExactlyOnceWith('/repo/vercel-labs/agent-skills')
+    expect(promptConfirm.mock.invocationCallOrder[0]).toBeLessThan(pullLatest.mock.invocationCallOrder[0])
+    expect(pullLatest.mock.invocationCallOrder[0]).toBeLessThan(runRefresh.mock.invocationCallOrder[0])
+    expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, false]])
   })
 
   it('does not ask when there are no installs to list', async () => {
