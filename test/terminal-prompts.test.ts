@@ -6,17 +6,20 @@ import {withPromptSpacing} from '../src/lib/terminal/prompts.js'
 
 vi.mock('@inquirer/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof import('@inquirer/prompts')>()
-  const withNullOutput = <T>(prompt: (config: Parameters<typeof prompt<T>>[0], context?: Parameters<typeof prompt<T>>[1]) => Promise<T>) =>
-    (config: Parameters<typeof prompt<T>>[0], context?: Parameters<typeof prompt<T>>[1]) =>
-      prompt(config, {
+  return {
+    ...prompts,
+    select: <T>(config: Parameters<typeof prompts.select<T>>[0], context?: Parameters<typeof prompts.select<T>>[1]) =>
+      prompts.select(config, {
+        ...context,
+        input: context?.input ?? process.stdin,
+        output: new Writable({write(_chunk, _encoding, done) { done() }})
+      }),
+    search: <T>(config: Parameters<typeof prompts.search<T>>[0], context?: Parameters<typeof prompts.search<T>>[1]) =>
+      prompts.search(config, {
         ...context,
         input: context?.input ?? process.stdin,
         output: new Writable({write(_chunk, _encoding, done) { done() }})
       })
-  return {
-    ...prompts,
-    select: withNullOutput(prompts.select),
-    search: withNullOutput(prompts.search)
   }
 })
 
