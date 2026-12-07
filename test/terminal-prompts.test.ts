@@ -1,19 +1,22 @@
 import {PassThrough, Writable} from 'node:stream'
 import {setImmediate as nextTurn} from 'node:timers/promises'
 import {describe, expect, it, vi} from 'vitest'
-import {promptSelect} from '../src/lib/centralize/prompts.js'
+import {promptSearchSelect, promptSelect} from '../src/lib/centralize/prompts.js'
 import {withPromptSpacing} from '../src/lib/terminal/prompts.js'
 
 vi.mock('@inquirer/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof import('@inquirer/prompts')>()
-  return {
-    ...prompts,
-    select: <T>(config: Parameters<typeof prompts.select<T>>[0], context?: Parameters<typeof prompts.select<T>>[1]) =>
-      prompts.select(config, {
+  const withNullOutput = <T>(prompt: (config: Parameters<typeof prompt<T>>[0], context?: Parameters<typeof prompt<T>>[1]) => Promise<T>) =>
+    (config: Parameters<typeof prompt<T>>[0], context?: Parameters<typeof prompt<T>>[1]) =>
+      prompt(config, {
         ...context,
         input: context?.input ?? process.stdin,
         output: new Writable({write(_chunk, _encoding, done) { done() }})
       })
+  return {
+    ...prompts,
+    select: withNullOutput(prompts.select),
+    search: withNullOutput(prompts.search)
   }
 })
 
@@ -44,6 +47,75 @@ describe('promptSelect keyboard input', () => {
       input.write('\r')
       await nextTurn()
       expect(settled).toHaveBeenCalledExactlyOnceWith(expected)
+    } finally {
+      if (!settled.mock.calls.length) input.write('\u0003')
+      await answer.catch(() => undefined)
+      stdin.mockRestore()
+      input.destroy()
+    }
+  })
+})
+
+describe('promptSearchSelect typing filter', () => {
+  const one = {name: 'One', value: 'one'}
+  const two = {name: 'Two', value: 'two'}
+
+  // The search prompt resolves choices through an async effect after each keystroke;
+  // Enter before the results land rewrites the readline line instead of submitting.
+  async function waitForSearchTerm(source: ReturnType<typeof vi.fn>, term: string): Promise<void> {
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (source.mock.calls.some(call => call[0] === term)) break
+      await nextTurn()
+    }
+    for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+  }
+
+  it('filters as keys arrive and submits the highlighted filtered row with Enter', async () => {
+    const input = new PassThrough()
+    // A non-TTY stream is sufficient for readline; the prompt does not need terminal methods here.
+    const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
+    const source = vi.fn((term: string) => [one, two].filter(choice => choice.name.toLowerCase().includes(term)))
+    const answer = promptSearchSelect('Pick a value', 2, source)
+    const settled = vi.fn()
+    void answer.then(settled, settled)
+    try {
+      // Inquirer defers the first render by one tick and discards keystrokes that arrive
+      // before its keypress listener attaches; type only after the prompt is listening.
+      await waitForSearchTerm(source, '')
+      input.write('tw')
+      await waitForSearchTerm(source, 'tw')
+      input.write('o')
+      await waitForSearchTerm(source, 'two')
+      expect(source).toHaveBeenCalledWith('tw')
+      expect(source).toHaveBeenCalledWith('two')
+      input.write('\r')
+      await nextTurn()
+      await nextTurn()
+      await nextTurn()
+      expect(settled).toHaveBeenCalledExactlyOnceWith('two')
+    } finally {
+      if (!settled.mock.calls.length) input.write('\u0003')
+      await answer.catch(() => undefined)
+      stdin.mockRestore()
+      input.destroy()
+    }
+  })
+
+  it('keeps the full list for an empty term and submits the first row with Enter', async () => {
+    const input = new PassThrough()
+    const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
+    const source = vi.fn((term: string) => [one, two].filter(choice => term === '' || choice.name.toLowerCase().includes(term)))
+    const answer = promptSearchSelect('Pick a value', 2, source)
+    const settled = vi.fn()
+    void answer.then(settled, settled)
+    try {
+      await waitForSearchTerm(source, '')
+      expect(source).toHaveBeenCalledWith('')
+      input.write('\r')
+      await nextTurn()
+      await nextTurn()
+      await nextTurn()
+      expect(settled).toHaveBeenCalledExactlyOnceWith('one')
     } finally {
       if (!settled.mock.calls.length) input.write('\u0003')
       await answer.catch(() => undefined)
