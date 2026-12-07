@@ -478,6 +478,93 @@ describe('centralize skills command', () => {
     }
   })
 
+  it('filters refresh installs by name through the searchable picker', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-refresh-filter-'))
+    const selectedRoot = join(root, 'devflow')
+    const installs = [
+      {
+        kind: 'bundle' as const,
+        mode: 'multi-skill-bundle-with-symlinks' as const,
+        name: 'devflow',
+        prefix: 'devflow-',
+        sourceRepo: '/repo/devflow',
+        installedRoot: selectedRoot
+      },
+      {
+        kind: 'standalone' as const,
+        mode: 'single-skill-direct-install' as const,
+        name: 'archify',
+        prefix: '',
+        sourceRepo: '/repo/archify',
+        installedRoot: join(root, 'archify')
+      }
+    ]
+
+    await mkdir(selectedRoot, {recursive: true})
+    await writeFile(join(selectedRoot, '.centralize-config.json'), JSON.stringify({
+      mode: 'multi-skill-bundle-with-symlinks',
+      sourceRepo: '/repo/devflow',
+      bundleName: 'devflow',
+      prefix: 'devflow-',
+      installedSkills: ['devflow-a']
+    }))
+
+    const promptSelect = vi.fn().mockResolvedValueOnce('refresh')
+    const promptSearchSelect = vi.fn().mockResolvedValueOnce(selectedRoot)
+    const promptConfirm = vi.fn().mockResolvedValueOnce(false)
+    const runRefresh = vi.fn().mockResolvedValueOnce(JSON.stringify({
+      mode: 'multi-skill-bundle-with-symlinks',
+      dryRun: true,
+      bundleName: 'devflow',
+      prefix: 'devflow-',
+      discoveredSkills: ['devflow-a', 'devflow-b'],
+      installedSkills: ['devflow-a'],
+      contentChangedSkills: ['devflow-a'],
+      publishedTo: selectedRoot
+    }))
+
+    vi.doMock('../src/lib/centralize/prompts.js', () => ({
+      promptSelect,
+      promptSearchSelect,
+      promptConfirm,
+      promptInput: vi.fn(),
+      buildModeChoices: vi.fn(),
+      buildRepoSelectionChoices: vi.fn()
+    }))
+    vi.doMock('../src/lib/centralize/scripts.js', () => ({
+      listCentralizedInstalls: vi.fn().mockResolvedValue(installs),
+      parsePublishPreview: (output: string) => JSON.parse(output),
+      pullLatest: vi.fn(),
+      runPublish: vi.fn(),
+      runRefresh
+    }))
+    vi.doMock('../src/lib/centralize/engine.js', async () => {
+      const actual = await vi.importActual<typeof import('../src/lib/centralize/engine.js')>('../src/lib/centralize/engine.js')
+      return {...actual, resolveCentralizedSourceRepo: vi.fn(async (installedRoot: string) => installs.find(install => install.installedRoot === installedRoot)?.sourceRepo)}
+    })
+
+    try {
+      const commandModule = await import('../src/commands/centralize/skills.js')
+      const command = new commandModule.default([], {} as never)
+      vi.spyOn(command, 'log').mockImplementation(() => undefined)
+
+      await command.run()
+
+      expect(promptSearchSelect).toHaveBeenCalledTimes(1)
+      expect(promptSearchSelect.mock.calls[0][0]).toBe('Which centralized install would you like to refresh from local source?')
+      expect(promptSearchSelect.mock.calls[0][1]).toBe(2)
+      const source = promptSearchSelect.mock.calls[0][2] as (term: string) => Array<{name: string; value: string}>
+      expect(source('').map(choice => choice.value)).toEqual([selectedRoot, join(root, 'archify')])
+      expect(source('ARCHIFY').map(choice => choice.value)).toEqual([join(root, 'archify')])
+      expect(source('devflow').map(choice => choice.value)).toEqual([selectedRoot])
+      expect(source('zzz-none')).toEqual([])
+      expect(runRefresh).toHaveBeenCalledTimes(1)
+      expect(runRefresh).toHaveBeenCalledWith(selectedRoot, true)
+    } finally {
+      await rm(root, {recursive: true, force: true})
+    }
+  })
+
   it('waits for a fresh fetch before deciding which installs to offer', async () => {
     const {promisify} = await import('node:util')
     const repo = '/repo/orca'
