@@ -1,9 +1,9 @@
-import {checkbox, confirm, select} from '@inquirer/prompts'
-import {withPromptSpacing} from '../terminal/prompts.js'
+import {confirm} from '@inquirer/prompts'
+import {filterCheckbox} from '../terminal/filter-checkbox.js'
+import {searchList, withPromptSpacing, type ListChoice} from '../terminal/prompts.js'
 import type {Operation, Scope} from './types.js'
 import {formatExitMessage, formatExitOutput} from './theme.js'
 
-const SCROLL_HINT_PAGE_SIZE = 10
 const BACK_HINT = ' (Esc: go back)'
 
 export const LINK_BACK = Symbol('link back')
@@ -41,20 +41,12 @@ export function getCancelMessage(): string {
   return formatExitOutput()
 }
 
-function formatScrollableMessage(message: string, choiceCount: number): string {
-  return `${message} (${choiceCount} available, use arrow keys to see more if needed)`
-}
-
 export async function promptForScope(previous?: Scope): Promise<Scope> {
   try {
-    return await withPromptSpacing(() => select<Scope>({
-      message: 'Where would you like to manage links?',
-      default: previous,
-      choices: [
-        {name: 'Project', value: 'project'},
-        {name: 'Global', value: 'global'}
-      ]
-    }))
+    return await withPromptSpacing(() => searchList<Scope>('Where would you like to manage links?', [
+      {name: 'Project', value: 'project'},
+      {name: 'Global', value: 'global'}
+    ], {default: previous}))
   } catch (error) {
     if (isPromptCancel(error)) throw new PromptCancelled()
     throw error
@@ -62,14 +54,10 @@ export async function promptForScope(previous?: Scope): Promise<Scope> {
 }
 
 export function promptForOperation(previous?: Operation): Promise<Operation> {
-  return withLinkBack(signal => select<Operation>({
-    message: `What would you like to do?${BACK_HINT}`,
-    default: previous,
-    choices: [
-      {name: 'Add', value: 'add'},
-      {name: 'Remove', value: 'remove'}
-    ]
-  }, {signal}))
+  return withLinkBack(signal => searchList<Operation>(`What would you like to do?${BACK_HINT}`, [
+    {name: 'Add', value: 'add'},
+    {name: 'Remove', value: 'remove'}
+  ], {default: previous, signal}))
 }
 
 export function promptForAnotherSkill(scope: Scope, operation: Operation): Promise<boolean> {
@@ -94,13 +82,11 @@ async function promptForAnother(message: string): Promise<boolean> {
 
 export function promptForMultiSelect(
   message: string,
-  choices: Array<{name: string; value: string; description?: string; disabled?: boolean | string}>,
+  choices: Array<ListChoice<string>>,
   previous?: string[]
 ): Promise<string[]> {
-  return withLinkBack(signal => checkbox({
-    message: `${formatScrollableMessage(message, choices.length)}${BACK_HINT}`,
-    choices: previous ? choices.map(choice => ({...choice, checked: previous.includes(choice.value)})) : choices,
-    pageSize: SCROLL_HINT_PAGE_SIZE,
-    required: true
+  return withLinkBack(signal => filterCheckbox({
+    message: `${message}${BACK_HINT}`,
+    choices: previous ? choices.map(choice => ({...choice, checked: previous.includes(choice.value)})) : choices
   }, {signal}))
 }

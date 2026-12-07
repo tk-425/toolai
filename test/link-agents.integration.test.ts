@@ -1,9 +1,11 @@
-import {checkbox, confirm, select} from '@inquirer/prompts'
+import {confirm, search} from '@inquirer/prompts'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import AgentsCommand from '../src/commands/link/agents.js'
 import {createAgentsAdapter} from '../src/lib/adapters/agents.js'
+import {filterCheckbox} from '../src/lib/terminal/filter-checkbox.js'
 
 vi.mock('@inquirer/prompts')
+vi.mock('../src/lib/terminal/filter-checkbox.js')
 vi.mock('../src/lib/adapters/agents.js')
 
 afterEach(() => {
@@ -19,8 +21,8 @@ describe('link agents command', () => {
     ['project', 'add'],
     ['global', 'remove']
   ] as const)('offers another agent after %s %s and exits on No', async (scope, operation) => {
-    vi.mocked(select).mockResolvedValueOnce(scope).mockResolvedValueOnce(operation)
-    vi.mocked(checkbox)
+    vi.mocked(search).mockResolvedValueOnce(scope).mockResolvedValueOnce(operation)
+    vi.mocked(filterCheckbox)
       .mockResolvedValueOnce(['alpha'])
       .mockResolvedValueOnce(['Claude Code'])
       .mockResolvedValueOnce(['beta'])
@@ -39,7 +41,7 @@ describe('link agents command', () => {
     const log = vi.spyOn(command, 'log').mockImplementation(() => undefined)
     await command.run()
 
-    expect(select).toHaveBeenCalledTimes(2)
+    expect(search).toHaveBeenCalledTimes(2)
     expect(discoverItems.mock.calls).toEqual([[scope, operation], [scope, operation]])
     expect(discoverTargets.mock.calls).toEqual([[scope, operation, ['alpha']], [scope, operation, ['beta']]])
     expect(apply.mock.calls).toEqual([

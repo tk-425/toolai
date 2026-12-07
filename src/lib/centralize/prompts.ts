@@ -1,9 +1,7 @@
-import {checkbox, confirm, input, search, select} from '@inquirer/prompts'
+import {confirm, input} from '@inquirer/prompts'
 import {isPromptCancel, PromptCancelled} from '../link/prompts.js'
-import {withPromptSpacing} from '../terminal/prompts.js'
+import {searchList, searchListFrom, withPromptSpacing} from '../terminal/prompts.js'
 import type {CentralizeMode, Choice, LayoutChoice, RemovalTarget, RemovalTargetValue, RepoSelectionMode} from './types.js'
-
-const SCROLL_HINT_PAGE_SIZE = 10
 
 export function wrapPromptError(error: unknown): never {
   if (isPromptCancel(error)) throw new PromptCancelled()
@@ -86,21 +84,9 @@ export function buildLayoutChoices(): Array<Choice<LayoutChoice>> {
   ]
 }
 
-function formatScrollableMessage(message: string, choiceCount: number): string {
-  return `${message} (${choiceCount} available, use arrow keys to see more if needed)`
-}
-
-function formatSearchableMessage(message: string, choiceCount: number): string {
-  return `${message} (${choiceCount} available, type to filter, use arrow keys to see more if needed)`
-}
-
 export async function promptSelect<T extends string>(message: string, choices: Array<Choice<T>>): Promise<T> {
   try {
-    return await withPromptSpacing(() => select({
-      message: formatScrollableMessage(message, choices.length),
-      choices,
-      pageSize: SCROLL_HINT_PAGE_SIZE
-    }))
+    return await withPromptSpacing(() => searchList(message, choices))
   } catch (error) {
     wrapPromptError(error)
   }
@@ -112,11 +98,7 @@ export async function promptSearchSelect<T extends string>(
   source: (term: string) => Array<Choice<T>>
 ): Promise<T> {
   try {
-    return await withPromptSpacing(() => search({
-      message: formatSearchableMessage(message, total),
-      pageSize: SCROLL_HINT_PAGE_SIZE,
-      source: term => source(term ?? '')
-    }))
+    return await withPromptSpacing(() => searchListFrom(message, total, source))
   } catch (error) {
     wrapPromptError(error)
   }
@@ -137,5 +119,3 @@ export async function promptConfirm(message: string, defaultValue = true): Promi
     wrapPromptError(error)
   }
 }
-
-export {checkbox, confirm, input, search, select}
