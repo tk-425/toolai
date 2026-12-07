@@ -13,6 +13,7 @@ interface RunLinkFlowOptions {
     choices: Array<{name: string; value: string; description?: string; disabled?: boolean | string}>,
     previous?: string[]
   ) => Promise<string[]>
+  promptForSkillMultiSelect?: RunLinkFlowOptions['promptForMultiSelect']
   render: (items: string[]) => void
 }
 
@@ -92,10 +93,11 @@ async function applyLinkSelection(
   scope: Scope,
   operation: Operation
 ): Promise<string[]> {
-  const choose = (message: string, choices: Parameters<RunLinkFlowOptions['promptForMultiSelect']>[1]) =>
-    history.read<string[]>(previous => previous === undefined
-      ? options.promptForMultiSelect(message, choices)
-      : options.promptForMultiSelect(message, choices, previous))
+  const choose = (
+    message: string,
+    choices: Parameters<RunLinkFlowOptions['promptForMultiSelect']>[1],
+    prompt = options.promptForMultiSelect
+  ) => history.read<string[]>(previous => previous === undefined ? prompt(message, choices) : prompt(message, choices, previous))
   const items = await history.read(() => options.adapter.discoverItems(scope, operation), false)
   if (items.length === 0) {
     options.render([
@@ -121,7 +123,7 @@ async function applyLinkSelection(
     return []
   }
 
-  const selectedItems = await choose('Select items', itemChoices)
+  const selectedItems = await choose('Select items', itemChoices, options.promptForSkillMultiSelect)
 
   const expandedItems: string[] = []
   const itemsByName = new Map(items.map(item => [item.name, item]))
@@ -136,7 +138,7 @@ async function applyLinkSelection(
           value: member
         }))
       ]
-      const selectedMembers = await choose(`Select members from ${itemName}`, memberChoices)
+      const selectedMembers = await choose(`Select members from ${itemName}`, memberChoices, options.promptForSkillMultiSelect)
       if (selectedMembers.includes('__all__')) {
         expandedItems.push(...item.members)
       } else {

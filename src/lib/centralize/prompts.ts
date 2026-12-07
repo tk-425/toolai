@@ -1,6 +1,6 @@
 import {confirm, input} from '@inquirer/prompts'
 import {isPromptCancel, PromptCancelled} from '../link/prompts.js'
-import {searchList, searchListFrom, withPromptSpacing} from '../terminal/prompts.js'
+import {searchList, searchListFrom, selectList, withPromptSpacing} from '../terminal/prompts.js'
 import type {CentralizeMode, Choice, LayoutChoice, RemovalTarget, RemovalTargetValue, RepoSelectionMode} from './types.js'
 
 export function wrapPromptError(error: unknown): never {
@@ -84,9 +84,14 @@ export function buildLayoutChoices(): Array<Choice<LayoutChoice>> {
   ]
 }
 
-export async function promptSelect<T extends string>(message: string, choices: Array<Choice<T>>): Promise<T> {
+export async function promptSelect<T extends string>(
+  message: string,
+  choices: Array<Choice<T>>,
+  options?: {filter?: boolean}
+): Promise<T> {
   try {
-    return await withPromptSpacing(() => searchList(message, choices))
+    const pick = options?.filter ? searchList : selectList
+    return await withPromptSpacing(() => pick(message, choices))
   } catch (error) {
     wrapPromptError(error)
   }

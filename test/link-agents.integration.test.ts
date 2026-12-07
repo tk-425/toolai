@@ -1,4 +1,4 @@
-import {confirm, search} from '@inquirer/prompts'
+import {confirm, select} from '@inquirer/prompts'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import AgentsCommand from '../src/commands/link/agents.js'
 import {createAgentsAdapter} from '../src/lib/adapters/agents.js'
@@ -21,7 +21,7 @@ describe('link agents command', () => {
     ['project', 'add'],
     ['global', 'remove']
   ] as const)('offers another agent after %s %s and exits on No', async (scope, operation) => {
-    vi.mocked(search).mockResolvedValueOnce(scope).mockResolvedValueOnce(operation)
+    vi.mocked(select).mockResolvedValueOnce(scope).mockResolvedValueOnce(operation)
     vi.mocked(filterCheckbox)
       .mockResolvedValueOnce(['alpha'])
       .mockResolvedValueOnce(['Claude Code'])
@@ -41,7 +41,13 @@ describe('link agents command', () => {
     const log = vi.spyOn(command, 'log').mockImplementation(() => undefined)
     await command.run()
 
-    expect(search).toHaveBeenCalledTimes(2)
+    expect(select).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(filterCheckbox).mock.calls.map(([config]) => [config.message, config.filter])).toEqual([
+      ['Select items (Esc: go back)', false],
+      ['Select targets (Esc: go back)', false],
+      ['Select items (Esc: go back)', false],
+      ['Select targets (Esc: go back)', false]
+    ])
     expect(discoverItems.mock.calls).toEqual([[scope, operation], [scope, operation]])
     expect(discoverTargets.mock.calls).toEqual([[scope, operation, ['alpha']], [scope, operation, ['beta']]])
     expect(apply.mock.calls).toEqual([
