@@ -60,6 +60,8 @@ async function runInstallScenario(input: {
   let previewAtConfirmation: string[] = []
   const promptSelect = vi.fn(async (message: string, _choices?: Array<{name: string; value: string}>) =>
     message === MODE_PROMPT ? input.mode ?? 'update' : installRoot)
+  const promptSearchSelect = vi.fn(async (message: string, _total?: number, _source?: (term: string) => Array<{name: string; value: string}>) =>
+    message === LOCAL_PICKER_PROMPT ? installRoot : installRoot)
   const promptConfirm = vi.fn(async (message: string) => {
     if (message === BACK_PROMPT) {
       logsAtBack.push([...logs])
@@ -95,6 +97,7 @@ async function runInstallScenario(input: {
   const verifyInstallContentMatchesSource = vi.fn().mockResolvedValue({ok: true, checkedPaths: [installRoot], failures: []})
   vi.doMock('../src/lib/centralize/prompts.js', () => ({
     promptSelect,
+    promptSearchSelect,
     promptConfirm,
     promptInput: vi.fn(),
     buildModeChoices: vi.fn(),
@@ -151,7 +154,7 @@ async function runInstallScenario(input: {
 
     await command.run()
 
-    return {logs, logsAtBack, previewAtConfirmation, installRoot, promptSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest, verifyInstallContentMatchesSource}
+    return {logs, logsAtBack, previewAtConfirmation, installRoot, promptSelect, promptSearchSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest, verifyInstallContentMatchesSource}
   } finally {
     await rm(root, {recursive: true, force: true})
   }
@@ -171,9 +174,13 @@ describe('centralize refresh from local source', () => {
       dirtySource: true,
       backAnswers: []
     })
-    const {installRoot, promptSelect, promptConfirm, runRefresh, logs} = scenario
+    const {installRoot, promptSearchSelect, promptConfirm, runRefresh, logs} = scenario
 
-    expect(promptSelect).toHaveBeenCalledWith(LOCAL_PICKER_PROMPT, [expect.objectContaining({
+    expect(promptSearchSelect).toHaveBeenCalledTimes(1)
+    expect(promptSearchSelect.mock.calls[0][0]).toBe(LOCAL_PICKER_PROMPT)
+    expect(promptSearchSelect.mock.calls[0][1]).toBe(1)
+    const refreshSource = promptSearchSelect.mock.calls[0][2] as (term: string) => Array<{name: string; value: string}>
+    expect(refreshSource('')).toEqual([expect.objectContaining({
       name: expect.stringContaining('pipeline'), value: installRoot
     })])
     expect(scenario.inspectUpstreamStatus).not.toHaveBeenCalled()
@@ -190,12 +197,12 @@ describe('centralize refresh from local source', () => {
   })
 
   it('returns to the refresh picker after a declined refresh without applying or verifying', async () => {
-    const {installRoot, logsAtBack, promptSelect, promptConfirm, runRefresh, verifyInstallContentMatchesSource} = await runInstallScenario({
+    const {installRoot, logsAtBack, promptSelect, promptSearchSelect, promptConfirm, runRefresh, verifyInstallContentMatchesSource} = await runInstallScenario({
       mode: 'refresh', proceed: false, backAnswers: [true, false]
     })
 
     expect(callsWith(promptSelect, MODE_PROMPT)).toBe(1)
-    expect(callsWith(promptSelect, LOCAL_PICKER_PROMPT)).toBe(2)
+    expect(callsWith(promptSearchSelect, LOCAL_PICKER_PROMPT)).toBe(2)
     expect(promptConfirm.mock.calls).toEqual([
       [LOCAL_PROCEED_PROMPT], [BACK_PROMPT, false],
       [LOCAL_PROCEED_PROMPT], [BACK_PROMPT, false]
@@ -206,9 +213,9 @@ describe('centralize refresh from local source', () => {
   })
 
   it('does not offer to return to a refresh picker that was not shown', async () => {
-    const {promptSelect, promptConfirm} = await runInstallScenario({mode: 'refresh', noInstalls: true, backAnswers: []})
+    const {promptSearchSelect, promptConfirm} = await runInstallScenario({mode: 'refresh', noInstalls: true, backAnswers: []})
 
-    expect(callsWith(promptSelect, LOCAL_PICKER_PROMPT)).toBe(0)
+    expect(callsWith(promptSearchSelect, LOCAL_PICKER_PROMPT)).toBe(0)
     expect(promptConfirm).not.toHaveBeenCalled()
   })
 

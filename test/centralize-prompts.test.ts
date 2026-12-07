@@ -14,6 +14,7 @@ describe('centralize prompts', () => {
       checkbox: vi.fn(),
       confirm: vi.fn(),
       input: vi.fn(),
+      search: vi.fn(),
       select
     }))
 
@@ -27,6 +28,37 @@ describe('centralize prompts', () => {
       choices,
       pageSize: 10
     }))
+  })
+
+  it('adds filter hint and page size to search prompts and passes the typed term through', async () => {
+    const search = vi.fn().mockResolvedValue('one')
+
+    vi.doMock('@inquirer/prompts', () => ({
+      checkbox: vi.fn(),
+      confirm: vi.fn(),
+      input: vi.fn(),
+      search,
+      select: vi.fn()
+    }))
+
+    const {promptSearchSelect} = await import('../src/lib/centralize/prompts.js')
+
+    const source = vi.fn().mockReturnValue([{name: 'One', value: 'one'}])
+    const answer = await promptSearchSelect('Which centralized install would you like to refresh from local source?', 40, source)
+
+    expect(answer).toBe('one')
+    expect(search).toHaveBeenCalledTimes(1)
+    const config = search.mock.calls[0][0] as {
+      message: string
+      pageSize: number
+      source: (term: string | undefined) => Promise<Array<{name: string; value: string}>>
+    }
+    expect(config.message).toBe('Which centralized install would you like to refresh from local source? (40 available, type to filter, use arrow keys to see more if needed)')
+    expect(config.pageSize).toBe(10)
+    await config.source(undefined)
+    expect(source).toHaveBeenCalledWith('')
+    await config.source('agent')
+    expect(source).toHaveBeenCalledWith('agent')
   })
 
   it('builds mode choices including local refresh and two-level removal choices', async () => {
