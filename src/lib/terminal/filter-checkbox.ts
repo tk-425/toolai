@@ -3,8 +3,8 @@ import {filterChoices, formatListMessage, LIST_PAGE_SIZE, type ListChoice} from 
 
 type CheckboxChoice = ListChoice<string> & {checked?: boolean}
 
-export const filterCheckbox = createPrompt<string[], {message: string; choices: readonly CheckboxChoice[]}>((config, done) => {
-  const {choices} = config
+export const filterCheckbox = createPrompt<string[], {message: string; choices: readonly CheckboxChoice[]; filter?: boolean}>((config, done) => {
+  const {choices, filter = false} = config
   const selectable = choices.filter(choice => !choice.disabled)
   const theme = makeTheme()
   const [status, setStatus] = useState<'idle' | 'done'>('idle')
@@ -12,7 +12,7 @@ export const filterCheckbox = createPrompt<string[], {message: string; choices: 
   const [checked, setChecked] = useState(() => new Set(selectable.filter(choice => choice.checked).map(choice => choice.value)))
   const [position, setPosition] = useState(0)
   const [requiredError, setRequiredError] = useState(false)
-  const visible = filterChoices(choices, term)
+  const visible = filter ? filterChoices(choices, term) : choices
   const navigable = visible.flatMap((choice, index) => choice.disabled ? [] : [index])
   const active = navigable[position]
   const focused = active === undefined ? undefined : visible[active]
@@ -51,6 +51,8 @@ export const filterCheckbox = createPrompt<string[], {message: string; choices: 
         setPosition((position + offset + navigable.length) % navigable.length)
         setRequiredError(false)
       }
+    } else if (!filter) {
+      if (rl.line) rl.clearLine(0)
     } else if (rl.line !== term) {
       setTerm(rl.line)
       setPosition(0)
@@ -58,7 +60,7 @@ export const filterCheckbox = createPrompt<string[], {message: string; choices: 
     }
   })
 
-  const message = `${prefix} ${theme.style.message(formatListMessage(config.message, choices.length), status)}`
+  const message = `${prefix} ${theme.style.message(formatListMessage(config.message, choices.length, filter), status)}`
   const page = usePagination({
     items: visible,
     active: active ?? 0,
@@ -85,5 +87,5 @@ export const filterCheckbox = createPrompt<string[], {message: string; choices: 
     requiredError ? theme.style.error('At least one choice must be selected') : undefined,
     theme.style.help(`${checked.size} checked • ↑↓ navigate • Tab toggle • Alt+A all/none • Alt+I invert all • ⏎ submit`)
   ].filter(Boolean).join('\n')
-  return [`${message}\n> ${term}`, body]
+  return [filter ? `${message}\n> ${term}` : message, body]
 })

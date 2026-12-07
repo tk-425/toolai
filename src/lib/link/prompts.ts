@@ -1,6 +1,6 @@
 import {confirm} from '@inquirer/prompts'
 import {filterCheckbox} from '../terminal/filter-checkbox.js'
-import {searchList, withPromptSpacing, type ListChoice} from '../terminal/prompts.js'
+import {selectList, withPromptSpacing, type ListChoice} from '../terminal/prompts.js'
 import type {Operation, Scope} from './types.js'
 import {formatExitMessage, formatExitOutput} from './theme.js'
 
@@ -43,7 +43,7 @@ export function getCancelMessage(): string {
 
 export async function promptForScope(previous?: Scope): Promise<Scope> {
   try {
-    return await withPromptSpacing(() => searchList<Scope>('Where would you like to manage links?', [
+    return await withPromptSpacing(() => selectList<Scope>('Where would you like to manage links?', [
       {name: 'Project', value: 'project'},
       {name: 'Global', value: 'global'}
     ], {default: previous}))
@@ -54,7 +54,7 @@ export async function promptForScope(previous?: Scope): Promise<Scope> {
 }
 
 export function promptForOperation(previous?: Operation): Promise<Operation> {
-  return withLinkBack(signal => searchList<Operation>(`What would you like to do?${BACK_HINT}`, [
+  return withLinkBack(signal => selectList<Operation>(`What would you like to do?${BACK_HINT}`, [
     {name: 'Add', value: 'add'},
     {name: 'Remove', value: 'remove'}
   ], {default: previous, signal}))
@@ -83,10 +83,12 @@ async function promptForAnother(message: string): Promise<boolean> {
 export function promptForMultiSelect(
   message: string,
   choices: Array<ListChoice<string>>,
-  previous?: string[]
+  previous?: string[],
+  options?: {filter?: boolean}
 ): Promise<string[]> {
   return withLinkBack(signal => filterCheckbox({
     message: `${message}${BACK_HINT}`,
-    choices: previous ? choices.map(choice => ({...choice, checked: previous.includes(choice.value)})) : choices
+    choices: previous ? choices.map(choice => ({...choice, checked: previous.includes(choice.value)})) : choices,
+    filter: options?.filter ?? false
   }, {signal}))
 }

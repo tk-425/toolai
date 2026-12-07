@@ -6,21 +6,21 @@ afterEach(() => {
 })
 
 describe('link prompts', () => {
-  it('offers searchable scope and operation choices with their previous defaults', async () => {
-    const search = vi.fn().mockResolvedValueOnce('global').mockResolvedValueOnce('remove')
-    vi.doMock('@inquirer/prompts', () => ({search}))
+  it('offers plain scope and operation choices with their previous defaults', async () => {
+    const select = vi.fn().mockResolvedValueOnce('global').mockResolvedValueOnce('remove')
+    vi.doMock('@inquirer/prompts', () => ({select}))
     const {promptForScope, promptForOperation} = await import('../src/lib/link/prompts.js')
 
     await expect(promptForScope('global')).resolves.toBe('global')
     await expect(promptForOperation('remove')).resolves.toBe('remove')
 
-    const [[scope], [operation]] = search.mock.calls
+    const [[scope], [operation]] = select.mock.calls
     expect(scope.default).toBe('global')
-    expect(scope.source(undefined)).toEqual([{name: 'Project', value: 'project'}, {name: 'Global', value: 'global'}])
-    expect(scope.source('GLOB')).toEqual([{name: 'Global', value: 'global'}])
+    expect(scope.choices).toEqual([{name: 'Project', value: 'project'}, {name: 'Global', value: 'global'}])
     expect(operation.default).toBe('remove')
-    expect(operation.source(undefined)).toEqual([{name: 'Add', value: 'add'}, {name: 'Remove', value: 'remove'}])
-    expect(operation.source('ADD')).toEqual([{name: 'Add', value: 'add'}])
+    expect(operation.choices).toEqual([{name: 'Add', value: 'add'}, {name: 'Remove', value: 'remove'}])
+    expect(scope.message).not.toContain('type to filter')
+    expect(operation.message).not.toContain('type to filter')
   })
 
   it('prechecks saved answers without adding a selectable Back item', async () => {
@@ -31,10 +31,11 @@ describe('link prompts', () => {
     await promptForMultiSelect('Select items', [
       {name: 'One', value: 'one'},
       {name: 'Two', value: 'two'}
-    ], ['two'])
+    ], ['two'], {filter: true})
 
     expect(filterCheckbox).toHaveBeenCalledWith({
       message: 'Select items (Esc: go back)',
+      filter: true,
       choices: [
         {name: 'One', value: 'one', checked: false},
         {name: 'Two', value: 'two', checked: true}
@@ -46,7 +47,7 @@ describe('link prompts', () => {
     const abortable = vi.fn((_config: unknown, {signal}: {signal: AbortSignal}) => new Promise((_, reject) => {
       signal.addEventListener('abort', () => reject(new Error('Aborted')), {once: true})
     }))
-    vi.doMock('@inquirer/prompts', () => ({search: abortable}))
+    vi.doMock('@inquirer/prompts', () => ({select: abortable}))
     vi.doMock('../src/lib/terminal/filter-checkbox.js', () => ({filterCheckbox: abortable}))
     const {LINK_BACK, PromptCancelled, promptForMultiSelect, promptForOperation} = await import('../src/lib/link/prompts.js')
     const listeners = process.stdin.listenerCount('keypress')

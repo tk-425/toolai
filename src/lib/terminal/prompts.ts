@@ -1,6 +1,6 @@
 import {stripVTControlCharacters} from 'node:util'
 import type {Status} from '@inquirer/core'
-import {search} from '@inquirer/prompts'
+import {search, select} from '@inquirer/prompts'
 import pc from 'picocolors'
 
 export const LIST_PAGE_SIZE = 10
@@ -18,8 +18,21 @@ export function filterChoices<T extends {name: string}>(choices: readonly T[], t
   return choices.filter(choice => stripVTControlCharacters(choice.name).toLowerCase().includes(needle))
 }
 
-export function formatListMessage(message: string, total: number): string {
-  return `${message} (${total} available, type to filter, use arrow keys to see more if needed)`
+export function formatListMessage(message: string, total: number, filter: boolean): string {
+  return `${message} (${total} available, ${filter ? 'type to filter, ' : ''}use arrow keys to see more if needed)`
+}
+
+export function selectList<T extends string>(
+  message: string,
+  choices: readonly ListChoice<T>[],
+  options?: {default?: T; signal?: AbortSignal}
+): Promise<T> {
+  return select<T>({
+    message: formatListMessage(message, choices.length, false),
+    choices,
+    pageSize: LIST_PAGE_SIZE,
+    default: options?.default
+  }, options?.signal ? {signal: options.signal} : undefined)
 }
 
 export function searchList<T extends string>(
@@ -37,7 +50,7 @@ export function searchListFrom<T extends string>(
   options?: {default?: T; signal?: AbortSignal}
 ): Promise<T> {
   return search<T>({
-    message: formatListMessage(message, total),
+    message: formatListMessage(message, total, true),
     pageSize: LIST_PAGE_SIZE,
     default: options?.default,
     source: term => source(term ?? ''),

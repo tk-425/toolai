@@ -4,12 +4,18 @@ import {stripVTControlCharacters} from 'node:util'
 import {describe, expect, it, vi} from 'vitest'
 import {promptSearchSelect, promptSelect} from '../src/lib/centralize/prompts.js'
 import {filterCheckbox} from '../src/lib/terminal/filter-checkbox.js'
-import {searchList, withPromptSpacing} from '../src/lib/terminal/prompts.js'
+import {selectList, withPromptSpacing} from '../src/lib/terminal/prompts.js'
 
 vi.mock('@inquirer/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof import('@inquirer/prompts')>()
   return {
     ...prompts,
+    select: <T>(config: Parameters<typeof prompts.select<T>>[0], context?: Parameters<typeof prompts.select<T>>[1]) =>
+      prompts.select(config, {
+        ...context,
+        input: context?.input ?? process.stdin,
+        output: new Writable({write(_chunk, _encoding, done) { done() }})
+      }),
     search: <T>(config: Parameters<typeof prompts.search<T>>[0], context?: Parameters<typeof prompts.search<T>>[1]) =>
       prompts.search(config, {
         ...context,
@@ -27,8 +33,7 @@ describe('promptSelect keyboard input', () => {
     {scenario: 'fresh menu', choices: [one, two], key: '', expected: 'one'},
     {scenario: 'single option', choices: [one], key: '', expected: 'one'},
     {scenario: 'arrow navigation', choices: [one, two], key: '\u001b[B', expected: 'two'},
-    {scenario: 'filter by digit', choices: [one, {name: 'Option 4', value: 'two'}], key: '4', expected: 'two'},
-    {scenario: 'substring filter', choices: [one, two], key: 'WO', expected: 'two'}
+    {scenario: 'no substring filter', choices: [one, two], key: 'WO', expected: 'one'}
   ])('submits the highlighted row with Enter ($scenario)', async ({choices, key, expected}) => {
     const input = new PassThrough()
     // A non-TTY stream is sufficient for readline; the prompt does not need terminal methods here.
@@ -55,10 +60,10 @@ describe('promptSelect keyboard input', () => {
   })
 })
 
-it('keeps the previous answer highlighted when reopening a searchable list', async () => {
+it('keeps the previous answer highlighted when reopening a plain list', async () => {
   const input = new PassThrough()
   const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
-  const answer = searchList('Pick a value', [{name: 'One', value: 'one'}, {name: 'Two', value: 'two'}], {default: 'two'})
+  const answer = selectList('Pick a value', [{name: 'One', value: 'one'}, {name: 'Two', value: 'two'}], {default: 'two'})
   const settled = vi.fn()
   void answer.then(settled, settled)
   try {
@@ -157,7 +162,7 @@ describe('filterCheckbox', () => {
       {name: 'Beta three', value: 'beta'},
       {name: 'Betamax', value: 'betamax'}
     ]
-    const answer = filterCheckbox({message: 'Select items', choices}, {input, output})
+    const answer = filterCheckbox({message: 'Select items', choices, filter: true}, {input, output})
     const settled = vi.fn()
     void answer.then(settled, settled)
     async function send(key: string): Promise<void> {
@@ -194,7 +199,7 @@ describe('filterCheckbox', () => {
   it('submits a prechecked answer even when there are no matching rows', async () => {
     const input = new PassThrough()
     const output = new Writable({write(_chunk, _encoding, done) { done() }})
-    const answer = filterCheckbox({message: 'Select items', choices: [{name: 'One', value: 'one', checked: true}]}, {input, output})
+    const answer = filterCheckbox({message: 'Select items', choices: [{name: 'One', value: 'one', checked: true}], filter: true}, {input, output})
     const settled = vi.fn()
     void answer.then(settled, settled)
     try {
@@ -211,6 +216,39 @@ describe('filterCheckbox', () => {
       output.destroy()
     }
   })
+})
+
+it('keeps every plain checklist row visible while ignoring typed filter text', async () => {
+  const input = new PassThrough()
+  let screen = ''
+  const output = new Writable({write(chunk, _encoding, done) {
+    const frame = stripVTControlCharacters(String(chunk))
+    if (frame.trim()) screen = frame
+    done()
+  }})
+  const answer = filterCheckbox({
+    message: 'Select targets',
+    choices: [{name: 'Alpha', value: 'alpha'}, {name: 'Beta', value: 'beta'}]
+  }, {input, output})
+  const settled = vi.fn()
+  void answer.then(settled, settled)
+  try {
+    await nextTurn()
+    input.write('BETA')
+    await nextTurn()
+    expect(screen).toContain('Alpha')
+    expect(screen).toContain('Beta')
+    expect(screen).not.toContain('type to filter')
+    expect(screen).not.toMatch(/^>/m)
+    input.write('\u001b[B\t\r')
+    for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+    expect(settled).toHaveBeenCalledExactlyOnceWith(['beta'])
+  } finally {
+    if (!settled.mock.calls.length) input.write('\u0003')
+    await answer.catch(() => undefined)
+    input.destroy()
+    output.destroy()
+  }
 })
 
 describe('withPromptSpacing', () => {
