@@ -7,39 +7,27 @@ afterEach(() => {
 })
 
 describe('centralize prompts', () => {
-  it('adds count and guidance to select prompts', async () => {
-    const select = vi.fn().mockResolvedValue('value')
-
-    vi.doMock('@inquirer/prompts', () => ({
-      checkbox: vi.fn(),
-      confirm: vi.fn(),
-      input: vi.fn(),
-      search: vi.fn(),
-      select
-    }))
-
+  it('filters visible choice names without changing order or values', async () => {
+    const search = vi.fn().mockResolvedValue('install-1')
+    vi.doMock('@inquirer/prompts', () => ({search}))
     const {promptSelect} = await import('../src/lib/centralize/prompts.js')
 
     const choices = Array.from({length: 12}, (_, index) => ({name: `Install ${index}`, value: `install-${index}`}))
-    await promptSelect('Which centralized install would you like to update?', choices)
+    choices[1].name = '\u001b[36mInstall\u001b[39m 1'
+    await expect(promptSelect('Which centralized install would you like to update?', choices)).resolves.toBe('install-1')
 
-    expect(select).toHaveBeenCalledWith(expect.objectContaining({
-      message: 'Which centralized install would you like to update? (12 available, use arrow keys to see more if needed)',
-      choices,
-      pageSize: 10
-    }))
+    const [config] = search.mock.calls[0]
+    expect(config.message).toBe('Which centralized install would you like to update? (12 available, type to filter, use arrow keys to see more if needed)')
+    expect(config.pageSize).toBe(10)
+    expect(config.source(undefined)).toEqual(choices)
+    expect(config.source('STALL 1')).toEqual([choices[1], choices[10], choices[11]])
+    expect(config.source('39m')).toEqual([])
   })
 
   it('adds filter hint and page size to search prompts and passes the typed term through', async () => {
     const search = vi.fn().mockResolvedValue('one')
 
-    vi.doMock('@inquirer/prompts', () => ({
-      checkbox: vi.fn(),
-      confirm: vi.fn(),
-      input: vi.fn(),
-      search,
-      select: vi.fn()
-    }))
+    vi.doMock('@inquirer/prompts', () => ({search}))
 
     const {promptSearchSelect} = await import('../src/lib/centralize/prompts.js')
 

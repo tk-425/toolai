@@ -1,19 +1,15 @@
 import {PassThrough, Writable} from 'node:stream'
 import {setImmediate as nextTurn} from 'node:timers/promises'
+import {stripVTControlCharacters} from 'node:util'
 import {describe, expect, it, vi} from 'vitest'
 import {promptSearchSelect, promptSelect} from '../src/lib/centralize/prompts.js'
-import {withPromptSpacing} from '../src/lib/terminal/prompts.js'
+import {filterCheckbox} from '../src/lib/terminal/filter-checkbox.js'
+import {searchList, withPromptSpacing} from '../src/lib/terminal/prompts.js'
 
 vi.mock('@inquirer/prompts', async importOriginal => {
   const prompts = await importOriginal<typeof import('@inquirer/prompts')>()
   return {
     ...prompts,
-    select: <T>(config: Parameters<typeof prompts.select<T>>[0], context?: Parameters<typeof prompts.select<T>>[1]) =>
-      prompts.select(config, {
-        ...context,
-        input: context?.input ?? process.stdin,
-        output: new Writable({write(_chunk, _encoding, done) { done() }})
-      }),
     search: <T>(config: Parameters<typeof prompts.search<T>>[0], context?: Parameters<typeof prompts.search<T>>[1]) =>
       prompts.search(config, {
         ...context,
@@ -31,8 +27,8 @@ describe('promptSelect keyboard input', () => {
     {scenario: 'fresh menu', choices: [one, two], key: '', expected: 'one'},
     {scenario: 'single option', choices: [one], key: '', expected: 'one'},
     {scenario: 'arrow navigation', choices: [one, two], key: '\u001b[B', expected: 'two'},
-    {scenario: 'numeric selection', choices: [one, two], key: '2', expected: 'two'},
-    {scenario: 'typeahead', choices: [one, two], key: 't', expected: 'two'}
+    {scenario: 'filter by digit', choices: [one, {name: 'Option 4', value: 'two'}], key: '4', expected: 'two'},
+    {scenario: 'substring filter', choices: [one, two], key: 'WO', expected: 'two'}
   ])('submits the highlighted row with Enter ($scenario)', async ({choices, key, expected}) => {
     const input = new PassThrough()
     // A non-TTY stream is sufficient for readline; the prompt does not need terminal methods here.
@@ -41,14 +37,14 @@ describe('promptSelect keyboard input', () => {
     const settled = vi.fn()
     void answer.then(settled, settled)
     try {
-      await nextTurn()
+      for (let turn = 0; turn < 3; turn += 1) await nextTurn()
       if (key) {
         input.write(key)
-        await nextTurn()
+        for (let turn = 0; turn < 3; turn += 1) await nextTurn()
         expect(settled).not.toHaveBeenCalled()
       }
       input.write('\r')
-      await nextTurn()
+      for (let turn = 0; turn < 3; turn += 1) await nextTurn()
       expect(settled).toHaveBeenCalledExactlyOnceWith(expected)
     } finally {
       if (!settled.mock.calls.length) input.write('\u0003')
@@ -57,6 +53,25 @@ describe('promptSelect keyboard input', () => {
       input.destroy()
     }
   })
+})
+
+it('keeps the previous answer highlighted when reopening a searchable list', async () => {
+  const input = new PassThrough()
+  const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
+  const answer = searchList('Pick a value', [{name: 'One', value: 'one'}, {name: 'Two', value: 'two'}], {default: 'two'})
+  const settled = vi.fn()
+  void answer.then(settled, settled)
+  try {
+    for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+    input.write('\r')
+    for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+    expect(settled).toHaveBeenCalledExactlyOnceWith('two')
+  } finally {
+    if (!settled.mock.calls.length) input.write('\u0003')
+    await answer.catch(() => undefined)
+    stdin.mockRestore()
+    input.destroy()
+  }
 })
 
 describe('promptSearchSelect typing filter', () => {
@@ -124,6 +139,76 @@ describe('promptSearchSelect typing filter', () => {
       await answer.catch(() => undefined)
       stdin.mockRestore()
       input.destroy()
+    }
+  })
+})
+
+describe('filterCheckbox', () => {
+  it('requires a check and preserves selections across filters without checking disabled rows', async () => {
+    const input = new PassThrough()
+    let screen = ''
+    const output = new Writable({write(chunk, _encoding, done) {
+      screen = stripVTControlCharacters(String(chunk))
+      done()
+    }})
+    const choices = [
+      {name: 'Alpha one', value: 'alpha'},
+      {name: 'Beta two', value: 'disabled', disabled: 'Already linked'},
+      {name: 'Beta three', value: 'beta'},
+      {name: 'Betamax', value: 'betamax'}
+    ]
+    const answer = filterCheckbox({message: 'Select items', choices}, {input, output})
+    const settled = vi.fn()
+    void answer.then(settled, settled)
+    async function send(key: string): Promise<void> {
+      input.write(key)
+      for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+    }
+    try {
+      await nextTurn()
+      expect(screen).toContain('type to filter')
+      expect(screen).toContain('\n>\n')
+      await send('\r')
+      expect(settled).not.toHaveBeenCalled()
+      expect(screen).toContain('At least one choice must be selected')
+      await send('\t')
+      await send('BETA ')
+      expect(screen).toContain('\n> BETA\n')
+      expect(screen).not.toContain('Alpha one')
+      expect(screen).not.toContain('Betamax')
+      expect(screen).toContain('Already linked')
+      expect(screen).toContain('1 checked')
+      await send('\t')
+      expect(screen).toContain('\n> BETA\n')
+      expect(screen).toContain('2 checked')
+      await send('\r')
+      expect(settled).toHaveBeenCalledExactlyOnceWith(['alpha', 'beta'])
+    } finally {
+      if (!settled.mock.calls.length) input.write('\u0003')
+      await answer.catch(() => undefined)
+      input.destroy()
+      output.destroy()
+    }
+  })
+
+  it('submits a prechecked answer even when there are no matching rows', async () => {
+    const input = new PassThrough()
+    const output = new Writable({write(_chunk, _encoding, done) { done() }})
+    const answer = filterCheckbox({message: 'Select items', choices: [{name: 'One', value: 'one', checked: true}]}, {input, output})
+    const settled = vi.fn()
+    void answer.then(settled, settled)
+    try {
+      await nextTurn()
+      input.write('no results')
+      await nextTurn()
+      input.write('\r')
+      for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+      expect(settled).toHaveBeenCalledExactlyOnceWith(['one'])
+    } finally {
+      if (!settled.mock.calls.length) input.write('\u0003')
+      await answer.catch(() => undefined)
+      input.destroy()
+      output.destroy()
     }
   })
 })
