@@ -360,7 +360,8 @@ describe('centralize skills command', () => {
             value: installRoot,
             name: expect.stringContaining(sourceRepo)
           })
-        ])
+        ]),
+        {filter: true}
       )
     } finally {
       await rm(root, {recursive: true, force: true})
@@ -1171,7 +1172,7 @@ describe('centralize skills command', () => {
     await command.run()
 
     expect(promptSelect).toHaveBeenNthCalledWith(1, 'What would you like to do?', expect.any(Array))
-    expect(promptSelect).toHaveBeenNthCalledWith(2, 'Which centralized install would you like to remove?', expect.any(Array))
+    expect(promptSelect).toHaveBeenNthCalledWith(2, 'Which centralized install would you like to remove?', expect.any(Array), {filter: true})
     expect(promptConfirm).toHaveBeenCalledWith('Proceed with removal?')
     expect(enumerateRemovalTargets).toHaveBeenCalledTimes(1)
     expect(buildRemovalPlan).toHaveBeenCalledWith({kind: 'standalone', name: 'my-skill'})
@@ -1222,8 +1223,8 @@ describe('centralize skills command', () => {
 
     await command.run()
 
-    expect(promptSelect).toHaveBeenNthCalledWith(2, 'Which centralized install would you like to remove?', expect.any(Array))
-    expect(promptSelect).toHaveBeenNthCalledWith(3, 'Remove the whole bundle or a single Skill?', expect.any(Array))
+    expect(promptSelect).toHaveBeenNthCalledWith(2, 'Which centralized install would you like to remove?', expect.any(Array), {filter: true})
+    expect(promptSelect).toHaveBeenNthCalledWith(3, 'Remove the whole bundle or a single Skill?', expect.any(Array), {filter: true})
     expect(buildRemovalPlan).toHaveBeenCalledWith({kind: 'skill-in-bundle', name: 'pref-alpha', bundleName: 'bundle-pack'})
     expect(executeRemoval).toHaveBeenCalledTimes(1)
   })

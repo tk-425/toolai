@@ -83,12 +83,12 @@ describe('runLinkFlow', () => {
     expect(discoverItems.mock.calls).toEqual([['project', 'add'], ['global', 'remove']])
     expect(apply.mock.calls).toEqual([['global', 'remove', ['global-item'], ['Codex']]])
   })
-  it('uses checkbox prompts for item and target selection', async () => {
+  it('uses the Skill picker for items and members but the plain picker for targets', async () => {
     const events: string[] = []
-    const promptForMultiSelect = vi.fn()
+    const promptForSkillMultiSelect = vi.fn()
       .mockResolvedValueOnce(['expo'])
       .mockResolvedValueOnce(['__all__'])
-      .mockResolvedValueOnce(['Codex'])
+    const promptForMultiSelect = vi.fn().mockResolvedValueOnce(['Codex'])
 
     await runLinkFlow({
       adapter: {
@@ -108,19 +108,20 @@ describe('runLinkFlow', () => {
       promptForScope: async () => 'project',
       promptForOperation: async () => 'add',
       promptForMultiSelect,
+      promptForSkillMultiSelect,
       render: () => {
         events.push('render')
       }
     })
 
-    expect(promptForMultiSelect).toHaveBeenNthCalledWith(
+    expect(promptForSkillMultiSelect).toHaveBeenNthCalledWith(
       1,
       'Select items',
       expect.arrayContaining([
         expect.objectContaining({name: '[ ] [Bundle] expo', value: 'expo'})
       ])
     )
-    expect(promptForMultiSelect).toHaveBeenNthCalledWith(
+    expect(promptForSkillMultiSelect).toHaveBeenNthCalledWith(
       2,
       'Select members from expo',
       expect.arrayContaining([
@@ -128,8 +129,7 @@ describe('runLinkFlow', () => {
         expect.objectContaining({value: 'expo-api-routes'})
       ])
     )
-    expect(promptForMultiSelect).toHaveBeenNthCalledWith(
-      3,
+    expect(promptForMultiSelect).toHaveBeenCalledExactlyOnceWith(
       'Select targets',
       expect.arrayContaining([
         expect.objectContaining({name: '[ ] Codex (.codex/skills)', value: 'Codex'})

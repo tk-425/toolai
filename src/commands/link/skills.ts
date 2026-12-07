@@ -14,6 +14,7 @@ export default class LinkSkills extends Command {
         promptForOperation,
         promptForAnother: promptForAnotherSkill,
         promptForMultiSelect,
+        promptForSkillMultiSelect: (message, choices, previous) => promptForMultiSelect(message, choices, previous, {filter: true}),
         render: items => {
           for (const item of items) this.log(item)
         }

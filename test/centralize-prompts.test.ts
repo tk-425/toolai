@@ -7,15 +7,23 @@ afterEach(() => {
 })
 
 describe('centralize prompts', () => {
-  it('filters visible choice names without changing order or values', async () => {
+  it('only filters visible choice names when the picker opts in', async () => {
     const search = vi.fn().mockResolvedValue('install-1')
-    vi.doMock('@inquirer/prompts', () => ({search}))
+    const select = vi.fn().mockResolvedValue('install-1')
+    vi.doMock('@inquirer/prompts', () => ({search, select}))
     const {promptSelect} = await import('../src/lib/centralize/prompts.js')
 
     const choices = Array.from({length: 12}, (_, index) => ({name: `Install ${index}`, value: `install-${index}`}))
     choices[1].name = '\u001b[36mInstall\u001b[39m 1'
-    await expect(promptSelect('Which centralized install would you like to update?', choices)).resolves.toBe('install-1')
+    await expect(promptSelect('Pick a repository', choices)).resolves.toBe('install-1')
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'Pick a repository (12 available, use arrow keys to see more if needed)',
+      choices,
+      pageSize: 10
+    }), undefined)
+    expect(search).not.toHaveBeenCalled()
 
+    await expect(promptSelect('Which centralized install would you like to update?', choices, {filter: true})).resolves.toBe('install-1')
     const [config] = search.mock.calls[0]
     expect(config.message).toBe('Which centralized install would you like to update? (12 available, type to filter, use arrow keys to see more if needed)')
     expect(config.pageSize).toBe(10)

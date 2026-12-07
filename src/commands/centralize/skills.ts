@@ -193,7 +193,8 @@ async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
     candidates.sort(compareCentralizedInstallChoices).map(install => ({
       name: formatCentralizedInstallChoice(install),
       value: install.installedRoot
-    }))
+    })),
+    {filter: true}
   )
 
   const selectedInstall = candidates.find(install => install.installedRoot === selectedRoot)
@@ -515,14 +516,14 @@ async function runRemoveFlow(command: Command): Promise<FlowOutcome> {
     return 'no-chooser'
   }
 
-  const selectedValue = await promptSelect('Which centralized install would you like to remove?', buildRemovalInstallChoices(installs))
+  const selectedValue = await promptSelect('Which centralized install would you like to remove?', buildRemovalInstallChoices(installs), {filter: true})
   const selectedInstall = installs.find(candidate => removalTargetValue(candidate) === selectedValue)
   if (!selectedInstall) return 'after-prompt'
 
   let target = selectedInstall
   if (selectedInstall.kind === 'bundle') {
     const members = targets.filter(candidate => candidate.kind === 'skill-in-bundle' && candidate.bundleName === selectedInstall.name)
-    const bundleValue = await promptSelect('Remove the whole bundle or a single Skill?', buildRemovalBundleChoices(selectedInstall, members))
+    const bundleValue = await promptSelect('Remove the whole bundle or a single Skill?', buildRemovalBundleChoices(selectedInstall, members), {filter: true})
     target = [selectedInstall, ...members].find(candidate => removalTargetValue(candidate) === bundleValue) ?? selectedInstall
   }
 
