@@ -33,6 +33,7 @@ import {
   buildRepoSelectionChoices,
   promptConfirm,
   promptInput,
+  promptSearchSelect,
   promptSelect,
   removalTargetValue
 } from '../../lib/centralize/prompts.js'
@@ -234,12 +235,19 @@ async function runLocalRefreshFlow(command: Command): Promise<FlowOutcome> {
     return 'no-chooser'
   }
 
-  const selectedRoot = await promptSelect(
+  const ordered = installs.sort(compareCentralizedInstallChoices)
+  const selectedRoot = await promptSearchSelect(
     'Which centralized install would you like to refresh from local source?',
-    installs.sort(compareCentralizedInstallChoices).map(install => ({
-      name: formatCentralizedInstallChoice(install),
-      value: install.installedRoot
-    }))
+    ordered.length,
+    term => {
+      const needle = term.toLowerCase()
+      return ordered
+        .filter(install => install.name.toLowerCase().includes(needle))
+        .map(install => ({
+          name: formatCentralizedInstallChoice(install),
+          value: install.installedRoot
+        }))
+    }
   )
   const selected = installs.find(install => install.installedRoot === selectedRoot)
   if (!selected) return 'after-prompt'
