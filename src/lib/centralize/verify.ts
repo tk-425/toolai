@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import {lstat, readFile, readdir, readlink} from 'node:fs/promises'
 import path, {join} from 'node:path'
 import type {VerificationResult} from './types.js'
-import {discoverSkills} from './discovery.js'
+import {discoverRegisteredStandaloneSkill, discoverSkills} from './discovery.js'
 
 interface StoredInstallConfig {
   mode?: 'multi-skill-bundle-with-symlinks' | 'single-skill-direct-install'
@@ -102,21 +102,25 @@ async function readStoredInstallConfig(installRoot: string): Promise<StoredInsta
 
 export async function verifyInstallContentMatchesSource(installRoot: string): Promise<VerificationResult> {
   const config = await readStoredInstallConfig(installRoot)
+  const mode = config.mode ?? config.installType
+  if (mode === 'single-skill-direct-install') {
+    const source = await discoverRegisteredStandaloneSkill(config.sourceRepo, config.discoveredSkills)
+    const differs = await directoriesDiffer(source.path, installRoot)
+    return {ok: !differs, checkedPaths: [installRoot], failures: differs ? [installRoot] : []}
+  }
+
   const discoveredSkills = config.discoveredSkills ?? []
   const installedSkills = config.installedSkills ?? []
   const sourceSkills = await discoverSkills(config.sourceRepo)
   const sourceSkillMap = new Map(sourceSkills.map(skill => [skill.name, skill.path]))
   const failures: string[] = []
   const checkedPaths: string[] = []
-  const mode = config.mode ?? config.installType
 
   for (let index = 0; index < discoveredSkills.length; index++) {
     const discoveredSkill = discoveredSkills[index]
     const installedSkill = installedSkills[index]
     const sourcePath = sourceSkillMap.get(discoveredSkill)
-    const targetPath = mode === 'single-skill-direct-install'
-      ? installRoot
-      : join(installRoot, installedSkill)
+    const targetPath = join(installRoot, installedSkill)
 
     checkedPaths.push(targetPath)
 
