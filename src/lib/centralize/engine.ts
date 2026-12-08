@@ -4,8 +4,8 @@ import {getConfiguredSkillsRoot} from '../config/toolai-config.js'
 import {resolvePath, safeReaddir} from '../fs/path-helpers.js'
 import {removeSymlinkOnly} from '../fs/symlinks.js'
 import {SkillManifest, getSkillManifestPath} from '../security/index.js'
-import type {CentralizedInstall, RemovalPlan, RemovalSummary, RemovalTarget} from './types.js'
-import {discoverRegisteredStandaloneSkill, discoverSkills} from './discovery.js'
+import type {CentralizedInstall, RemovalPlan, RemovalSummary, RemovalTarget, StandaloneSourceChoice} from './types.js'
+import {discoverRegisteredStandaloneSkill, discoverSkills, SkillDiscoveryError} from './discovery.js'
 import {inspectRepo} from './inspect.js'
 import {readSkillMetadata} from './skill-metadata.js'
 import {directoriesDiffer} from './verify.js'
@@ -27,7 +27,7 @@ interface EngineOptions {
 
 interface PublishRuntimeOptions extends EngineOptions {
   modeHint?: PublishPreview['mode']
-  standaloneRefresh?: {registeredNames: string[] | undefined; installedName: string}
+  standaloneRefresh?: {registeredNames: string[] | undefined; installedName: string; sourceSkillPath?: string; rememberChoice?: boolean}
 }
 
 interface StoredInstallConfig {
@@ -39,6 +39,7 @@ interface StoredInstallConfig {
   prefix: string
   discoveredSkills?: string[]
   installedSkills?: string[]
+  sourceSkillPath?: string
 }
 
 function getStoredSourceSkillNames(config: StoredInstallConfig): string[] {
@@ -169,6 +170,7 @@ function buildConfigPayload(input: {
   prefix: string
   discoveredSkills: string[]
   installedSkills: string[]
+  sourceSkillPath?: string
 }): StoredInstallConfig & {publishedAt: string} {
   return {
     version: 1,
@@ -178,7 +180,8 @@ function buildConfigPayload(input: {
     prefix: input.prefix,
     publishedAt: new Date().toISOString(),
     discoveredSkills: input.discoveredSkills,
-    installedSkills: input.installedSkills
+    installedSkills: input.installedSkills,
+    sourceSkillPath: input.sourceSkillPath
   }
 }
 
@@ -200,6 +203,9 @@ export async function resolveCentralizedSourceRepo(installedRoot: string): Promi
 
   if (directInfo?.isDirectory()) {
     return directSourceRepo
+  }
+  if ((config.mode ?? config.installType) === 'single-skill-direct-install' && config.sourceSkillPath !== undefined) {
+    throw new SkillDiscoveryError(`registered source repo not found: ${directSourceRepo}`)
   }
 
   const ancestorCandidates = await listAncestorCandidates(directSourceRepo)
@@ -351,7 +357,7 @@ export async function publishSkills(
   const normalizedPrefix = normalizePrefix(prefix)
   const standaloneRefresh = options?.standaloneRefresh
   const discovered = standaloneRefresh
-    ? [await discoverRegisteredStandaloneSkill(resolvedRepo, standaloneRefresh.registeredNames)]
+    ? [await discoverRegisteredStandaloneSkill(resolvedRepo, standaloneRefresh.registeredNames, standaloneRefresh.sourceSkillPath)]
     : await discoverSkills(resolvedRepo)
   const discoveredDirs = discovered.map(skill => skill.path)
   const discoveredSkills = discovered.map(skill => skill.name)
@@ -370,21 +376,26 @@ export async function publishSkills(
     const contentChangedSkills = await directoriesDiffer(discoveredDirs[0], targetDir) ? [installedSkills[0]] : []
 
     if (!dryRun) {
-      await copyDirAtomic(discoveredDirs[0], targetDir)
-      if (normalizedPrefix) await rewriteFrontmatterName(join(targetDir, 'SKILL.md'), installedSkills[0])
+      const bindingOnly = standaloneRefresh?.rememberChoice && contentChangedSkills.length === 0
+      if (!bindingOnly) {
+        await copyDirAtomic(discoveredDirs[0], targetDir)
+        if (normalizedPrefix) await rewriteFrontmatterName(join(targetDir, 'SKILL.md'), installedSkills[0])
+      }
       await writeInstallConfig(join(targetDir, '.centralize-config.json'), buildConfigPayload({
         mode: 'single-skill-direct-install',
         sourceRepo: resolvedRepo,
         bundleName: resolvedBundleName,
         prefix: normalizedPrefix,
         discoveredSkills,
-        installedSkills
+        installedSkills,
+        sourceSkillPath: standaloneRefresh?.sourceSkillPath
       }))
-      const manifest = getManifest()
-      for (const installedName of installedSkills) {
-        const skillPath = targetDir
-        const hash = await manifest.computeHash(skillPath)
-        await manifest.addOrUpdateSkill(installedName, hash, new Date().toISOString(), skillPath)
+      if (!bindingOnly) {
+        const manifest = getManifest()
+        for (const installedName of installedSkills) {
+          const hash = await manifest.computeHash(targetDir)
+          await manifest.addOrUpdateSkill(installedName, hash, new Date().toISOString(), targetDir)
+        }
       }
     }
 
@@ -475,13 +486,25 @@ export async function publishSkills(
   }
 }
 
-export async function refreshSkills(installedRoot: string, dryRun = false, options?: EngineOptions): Promise<PublishPreview> {
+export async function refreshSkills(
+  installedRoot: string,
+  dryRun = false,
+  options?: EngineOptions & {standaloneSource?: StandaloneSourceChoice}
+): Promise<PublishPreview> {
   const resolvedInstallRoot = resolvePath(installedRoot)
   const config = await readStoredInstallConfig(resolvedInstallRoot)
   const mode = config.mode ?? config.installType
   if (!mode) throw new Error(`centralized config is missing mode/installType: ${join(resolvedInstallRoot, '.centralize-config.json')}`)
 
   const resolvedSourceRepo = await resolveCentralizedSourceRepo(resolvedInstallRoot)
+  const chosenSource = options?.standaloneSource
+  if (chosenSource && (
+    mode !== 'single-skill-direct-install' ||
+    chosenSource.sourceRepo !== resolvedSourceRepo ||
+    (config.sourceSkillPath !== undefined && config.sourceSkillPath !== chosenSource.relativePath)
+  )) {
+    throw new SkillDiscoveryError('standalone source selection no longer matches this install; preview again')
+  }
 
   return publishSkills(
     resolvedSourceRepo,
@@ -492,7 +515,12 @@ export async function refreshSkills(installedRoot: string, dryRun = false, optio
       ...options,
       modeHint: mode,
       standaloneRefresh: mode === 'single-skill-direct-install'
-        ? {registeredNames: config.discoveredSkills, installedName: basename(resolvedInstallRoot)}
+        ? {
+            registeredNames: config.discoveredSkills,
+            installedName: basename(resolvedInstallRoot),
+            sourceSkillPath: config.sourceSkillPath !== undefined ? config.sourceSkillPath : chosenSource?.relativePath,
+            rememberChoice: chosenSource !== undefined
+          }
         : undefined
     }
   )
