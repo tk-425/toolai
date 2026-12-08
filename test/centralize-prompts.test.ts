@@ -1,16 +1,51 @@
+import {PassThrough, Writable} from 'node:stream'
+import {setImmediate as nextTurn} from 'node:timers/promises'
+import {stripVTControlCharacters} from 'node:util'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import type {RemovalTarget} from '../src/lib/centralize/types.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.doUnmock('@inquirer/prompts')
   vi.resetModules()
 })
 
+async function drivePicker(open: () => Promise<string>, check: (send: (keys: string) => Promise<string>) => Promise<void>): Promise<string> {
+  const input = new PassThrough()
+  let screen = ''
+  const output = new Writable({write(chunk, _encoding, done) {
+    const frame = stripVTControlCharacters(String(chunk))
+    if (frame.trim()) screen = frame
+    done()
+  }})
+  const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
+  const stdout = vi.spyOn(process, 'stdout', 'get').mockReturnValue(output as unknown as typeof process.stdout)
+  const answer = open()
+  let settled = false
+  const onSettle = () => { settled = true }
+  void answer.then(onSettle, onSettle)
+  try {
+    await check(async keys => {
+      if (keys) input.write(keys)
+      for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+      return screen
+    })
+    expect(settled).toBe(true)
+    return await answer
+  } finally {
+    if (!settled) input.write('\u0003')
+    await answer.catch(() => undefined)
+    stdin.mockRestore()
+    stdout.mockRestore()
+    input.destroy()
+    output.destroy()
+  }
+}
+
 describe('centralize prompts', () => {
   it('only filters visible choice names when the picker opts in', async () => {
-    const search = vi.fn().mockResolvedValue('install-1')
     const select = vi.fn().mockResolvedValue('install-1')
-    vi.doMock('@inquirer/prompts', () => ({search, select}))
+    vi.doMock('@inquirer/prompts', () => ({select}))
     const {promptSelect} = await import('../src/lib/centralize/prompts.js')
 
     const choices = Array.from({length: 12}, (_, index) => ({name: `Install ${index}`, value: `install-${index}`}))
@@ -21,40 +56,36 @@ describe('centralize prompts', () => {
       choices,
       pageSize: 10
     }), undefined)
-    expect(search).not.toHaveBeenCalled()
-
-    await expect(promptSelect('Which centralized install would you like to update?', choices, {filter: true})).resolves.toBe('install-1')
-    const [config] = search.mock.calls[0]
-    expect(config.message).toBe('Which centralized install would you like to update? (12 available, type to filter, use arrow keys to see more if needed)')
-    expect(config.pageSize).toBe(10)
-    expect(config.source(undefined)).toEqual(choices)
-    expect(config.source('STALL 1')).toEqual([choices[1], choices[10], choices[11]])
-    expect(config.source('39m')).toEqual([])
+    const answer = await drivePicker(() => promptSelect('Which centralized install would you like to update?', choices, {filter: true}), async send => {
+      const initial = await send('')
+      expect(initial.replace(/\s+/g, ' ')).toContain('12 available, type to filter,')
+      expect(initial.match(/^\s*[❯ ]?\s*Install \d+$/gm)).toHaveLength(10)
+      const noResults = await send('39m')
+      expect(noResults).toContain('No results found')
+      await send('\u0015') // Clear the readline input.
+      const matches = await send('STALL 1')
+      expect(matches.match(/^\s*[❯ ]?\s*Install \d+$/gm)?.map(row => row.trim().replace(/^❯ /, '')))
+        .toEqual(['Install 1', 'Install 10', 'Install 11'])
+      await send('\r')
+    })
+    expect(answer).toBe('install-1')
+    expect(select).toHaveBeenCalledTimes(1)
   })
 
-  it('adds filter hint and page size to search prompts and passes the typed term through', async () => {
-    const search = vi.fn().mockResolvedValue('one')
-
-    vi.doMock('@inquirer/prompts', () => ({search}))
-
+  it('adds the filter hint, paginates results and passes the typed term through', async () => {
     const {promptSearchSelect} = await import('../src/lib/centralize/prompts.js')
-
-    const source = vi.fn().mockReturnValue([{name: 'One', value: 'one'}])
-    const answer = await promptSearchSelect('Which centralized install would you like to refresh from local source?', 40, source)
-
-    expect(answer).toBe('one')
-    expect(search).toHaveBeenCalledTimes(1)
-    const config = search.mock.calls[0][0] as {
-      message: string
-      pageSize: number
-      source: (term: string | undefined) => Promise<Array<{name: string; value: string}>>
-    }
-    expect(config.message).toBe('Which centralized install would you like to refresh from local source? (40 available, type to filter, use arrow keys to see more if needed)')
-    expect(config.pageSize).toBe(10)
-    await config.source(undefined)
-    expect(source).toHaveBeenCalledWith('')
-    await config.source('agent')
-    expect(source).toHaveBeenCalledWith('agent')
+    const choices = Array.from({length: 40}, (_, index) => ({name: `Agent ${index}`, value: `agent-${index}`}))
+    const source = vi.fn((term: string) => choices.filter(choice => choice.name.toLowerCase().includes(term)))
+    const answer = await drivePicker(() => promptSearchSelect('Which centralized install would you like to refresh from local source?', choices.length, source), async send => {
+      const initial = await send('')
+      expect(initial.replace(/\s+/g, ' ')).toContain('Which centralized install would you like to refresh from local source? (40 available, type to filter, use arrow keys to see more if needed)')
+      expect(initial.match(/^\s*[❯ ]?\s*Agent \d+$/gm)).toHaveLength(10)
+      expect(source).toHaveBeenCalledWith('')
+      await send('agent 39')
+      expect(source).toHaveBeenCalledWith('agent 39')
+      await send('\r')
+    })
+    expect(answer).toBe('agent-39')
   })
 
   it('builds mode choices including local refresh and two-level removal choices', async () => {
