@@ -1,4 +1,4 @@
-import {mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {afterEach, describe, expect, it} from 'vitest'
@@ -36,6 +36,87 @@ describe('centralize engine', () => {
     const config = JSON.parse(await readFile(join(centralRoot, 'i-impeccable', '.centralize-config.json'), 'utf8'))
     expect(config.discoveredSkills).toEqual(['impeccable'])
     expect(config.installedSkills).toEqual(['i-impeccable'])
+  })
+
+  it('previews, refreshes and verifies only the registered standalone Skill as its repo grows', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-standalone-refresh-'))
+    tempRoots.push(root)
+    const sourceRepo = join(root, 'repo')
+    const centralRoot = join(root, 'central')
+    const {publishSkills, refreshSkills} = await import('../src/lib/centralize/engine.js')
+    const {verifyInstallContentMatchesSource} = await import('../src/lib/centralize/verify.js')
+
+    await createSkill(sourceRepo, 'primary', 'archify')
+    const {publishedTo: installRoot} = await publishSkills(sourceRepo, undefined, 'tool', false, {centralRoot})
+    expect(installRoot).toBe(join(centralRoot, 'tool-archify'))
+    const configPath = join(installRoot, '.centralize-config.json')
+    const initialConfig = await readFile(configPath, 'utf8')
+    await writeFile(join(sourceRepo, 'primary', 'notes.md'), 'updated locally')
+    await createSkill(sourceRepo, 'examples/extra', 'extra')
+    await expect(publishSkills(sourceRepo, undefined, undefined, true, {centralRoot})).rejects.toThrow('ambiguous discovery')
+
+    const expectedPreview = {
+      mode: 'single-skill-direct-install',
+      prefix: 'tool-',
+      discoveredSkills: ['archify'],
+      installedSkills: ['tool-archify'],
+      contentChangedSkills: ['tool-archify'],
+      publishedTo: installRoot
+    }
+    await expect(refreshSkills(installRoot, true, {centralRoot})).resolves.toMatchObject(expectedPreview)
+    await expect(readFile(join(installRoot, 'notes.md'), 'utf8')).rejects.toMatchObject({code: 'ENOENT'})
+    expect(await readFile(configPath, 'utf8')).toBe(initialConfig)
+
+    await expect(refreshSkills(installRoot, false, {centralRoot})).resolves.toMatchObject(expectedPreview)
+    expect(await readFile(join(installRoot, 'notes.md'), 'utf8')).toBe('updated locally')
+    expect(await readFile(join(installRoot, 'SKILL.md'), 'utf8')).toContain('name: tool-archify')
+    expect(await readdir(centralRoot)).toEqual(['tool-archify'])
+    expect(JSON.parse(await readFile(configPath, 'utf8'))).toMatchObject({
+      sourceRepo,
+      prefix: 'tool-',
+      discoveredSkills: ['archify'],
+      installedSkills: ['tool-archify']
+    })
+    await expect(verifyInstallContentMatchesSource(installRoot)).resolves.toEqual({
+      ok: true, checkedPaths: [installRoot], failures: []
+    })
+
+    await rename(join(sourceRepo, 'examples', 'extra'), join(sourceRepo, 'extra'))
+    await expect(refreshSkills(installRoot, true, {centralRoot})).resolves.toMatchObject({
+      ...expectedPreview, contentChangedSkills: []
+    })
+  })
+
+  it.each([
+    {primaryName: 'replacement', extraName: 'extra', error: 'registered source skill not found: archify'},
+    {primaryName: 'archify', extraName: 'archify', error: 'multiple source skills match registered name: archify'}
+  ])('leaves the standalone install untouched on $error', async ({primaryName, extraName, error}) => {
+    const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-standalone-refusal-'))
+    tempRoots.push(root)
+    const sourceRepo = join(root, 'repo')
+    const centralRoot = join(root, 'central')
+    const {publishSkills, refreshSkills} = await import('../src/lib/centralize/engine.js')
+    const {verifyInstallContentMatchesSource} = await import('../src/lib/centralize/verify.js')
+
+    await createSkill(sourceRepo, 'primary', 'archify')
+    const {publishedTo: installRoot} = await publishSkills(sourceRepo, undefined, '', false, {centralRoot})
+    const configPath = join(installRoot, '.centralize-config.json')
+    const skillPath = join(installRoot, 'SKILL.md')
+    const config = await readFile(configPath, 'utf8')
+    const skill = await readFile(skillPath, 'utf8')
+
+    await createSkill(sourceRepo, 'primary', primaryName)
+    // General discovery prefers skills/, but name matching must not hide a duplicate outside it.
+    await createSkill(sourceRepo, 'skills/extra', extraName)
+    await writeFile(join(sourceRepo, 'primary', 'notes.md'), 'should not be copied')
+
+    await expect(refreshSkills(installRoot, true, {centralRoot})).rejects.toThrow(error)
+    await expect(refreshSkills(installRoot, false, {centralRoot})).rejects.toThrow(error)
+    await expect(verifyInstallContentMatchesSource(installRoot)).rejects.toThrow(error)
+    expect(await readFile(configPath, 'utf8')).toBe(config)
+    expect(await readFile(skillPath, 'utf8')).toBe(skill)
+    expect(await readdir(centralRoot)).toEqual(['archify'])
+    await expect(readFile(join(installRoot, 'notes.md'), 'utf8')).rejects.toMatchObject({code: 'ENOENT'})
   })
 
   it('publishes bundle installs and lists them without shell scripts', async () => {

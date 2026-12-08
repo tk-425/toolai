@@ -39,12 +39,33 @@ async function collectSkills(
 
 export class SkillDiscoveryError extends Error {}
 
-export async function discoverSkills(sourceRepo: string): Promise<DiscoveredSkill[]> {
+async function scanSkills(sourceRepo: string) {
   const ignoredPrefixes = await getIgnoredPrefixes(sourceRepo)
   const rootSkill = await readSkillMetadata(sourceRepo, true)
   const nestedSkills: DiscoveredSkill[] = []
   await collectSkills(sourceRepo, sourceRepo, nestedSkills, ignoredPrefixes)
+  return {rootSkill, nestedSkills}
+}
 
+export async function discoverRegisteredStandaloneSkill(
+  sourceRepo: string,
+  registeredNames: string[] | undefined
+): Promise<DiscoveredSkill> {
+  if (!Array.isArray(registeredNames) || registeredNames.length !== 1 || !registeredNames[0]) {
+    throw new SkillDiscoveryError('standalone install must register exactly one source skill name')
+  }
+
+  const [name] = registeredNames
+  const {rootSkill, nestedSkills} = await scanSkills(sourceRepo)
+  const matches = nestedSkills.filter(skill => skill.name === name)
+  if (rootSkill?.name === name) matches.push(rootSkill)
+  if (matches.length === 0) throw new SkillDiscoveryError(`registered source skill not found: ${name}`)
+  if (matches.length > 1) throw new SkillDiscoveryError(`multiple source skills match registered name: ${name}`)
+  return matches[0]
+}
+
+export async function discoverSkills(sourceRepo: string): Promise<DiscoveredSkill[]> {
+  const {rootSkill, nestedSkills} = await scanSkills(sourceRepo)
   let skills = rootSkill ? [rootSkill] : nestedSkills
   const preferredRoot = join(sourceRepo, 'skills')
   const preferred = skills.filter(skill => skill.path.startsWith(`${preferredRoot}${path.sep}`))

@@ -5,7 +5,7 @@ import {resolvePath, safeReaddir} from '../fs/path-helpers.js'
 import {removeSymlinkOnly} from '../fs/symlinks.js'
 import {SkillManifest, getSkillManifestPath} from '../security/index.js'
 import type {CentralizedInstall, RemovalPlan, RemovalSummary, RemovalTarget} from './types.js'
-import {discoverSkills} from './discovery.js'
+import {discoverRegisteredStandaloneSkill, discoverSkills} from './discovery.js'
 import {inspectRepo} from './inspect.js'
 import {readSkillMetadata} from './skill-metadata.js'
 import {directoriesDiffer} from './verify.js'
@@ -27,6 +27,7 @@ interface EngineOptions {
 
 interface PublishRuntimeOptions extends EngineOptions {
   modeHint?: PublishPreview['mode']
+  standaloneRefresh?: {registeredNames: string[] | undefined; installedName: string}
 }
 
 interface StoredInstallConfig {
@@ -348,10 +349,15 @@ export async function publishSkills(
   const resolvedRepo = resolvePath(sourceRepo)
   const centralRoot = await getCentralRoot(options)
   const normalizedPrefix = normalizePrefix(prefix)
-  const discovered = await discoverSkills(resolvedRepo)
+  const standaloneRefresh = options?.standaloneRefresh
+  const discovered = standaloneRefresh
+    ? [await discoverRegisteredStandaloneSkill(resolvedRepo, standaloneRefresh.registeredNames)]
+    : await discoverSkills(resolvedRepo)
   const discoveredDirs = discovered.map(skill => skill.path)
   const discoveredSkills = discovered.map(skill => skill.name)
-  const installedSkills = discoveredSkills.map(skill => prefixedName(normalizedPrefix, skill))
+  const installedSkills = standaloneRefresh
+    ? [standaloneRefresh.installedName]
+    : discoveredSkills.map(skill => prefixedName(normalizedPrefix, skill))
   const resolvedBundleName = bundleName || basename(resolvedRepo)
 
   const shouldUseSingleSkillMode = discoveredSkills.length === 1 && options?.modeHint !== 'multi-skill-bundle-with-symlinks'
@@ -484,7 +490,10 @@ export async function refreshSkills(installedRoot: string, dryRun = false, optio
     dryRun,
     {
       ...options,
-      modeHint: mode
+      modeHint: mode,
+      standaloneRefresh: mode === 'single-skill-direct-install'
+        ? {registeredNames: config.discoveredSkills, installedName: basename(resolvedInstallRoot)}
+        : undefined
     }
   )
 }
