@@ -1,7 +1,7 @@
 import {PassThrough, Writable} from 'node:stream'
 import {setImmediate as nextTurn} from 'node:timers/promises'
 import {stripVTControlCharacters} from 'node:util'
-import {describe, expect, it, vi} from 'vitest'
+import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {promptSearchSelect, promptSelect} from '../src/lib/centralize/prompts.js'
 import {filterCheckbox} from '../src/lib/terminal/filter-checkbox.js'
 import {selectList, withPromptSpacing} from '../src/lib/terminal/prompts.js'
@@ -12,12 +12,6 @@ vi.mock('@inquirer/prompts', async importOriginal => {
     ...prompts,
     select: <T>(config: Parameters<typeof prompts.select<T>>[0], context?: Parameters<typeof prompts.select<T>>[1]) =>
       prompts.select(config, {
-        ...context,
-        input: context?.input ?? process.stdin,
-        output: new Writable({write(_chunk, _encoding, done) { done() }})
-      }),
-    search: <T>(config: Parameters<typeof prompts.search<T>>[0], context?: Parameters<typeof prompts.search<T>>[1]) =>
-      prompts.search(config, {
         ...context,
         input: context?.input ?? process.stdin,
         output: new Writable({write(_chunk, _encoding, done) { done() }})
@@ -83,8 +77,15 @@ describe('promptSearchSelect typing filter', () => {
   const one = {name: 'One', value: 'one'}
   const two = {name: 'Two', value: 'two'}
 
-  // The search prompt resolves choices through an async effect after each keystroke;
-  // Enter before the results land rewrites the readline line instead of submitting.
+  beforeEach(() => {
+    const output = new Writable({write(_chunk, _encoding, done) { done() }})
+    const stdout = vi.spyOn(process, 'stdout', 'get').mockReturnValue(output as unknown as typeof process.stdout)
+    return () => {
+      stdout.mockRestore()
+      output.destroy()
+    }
+  })
+
   async function waitForSearchTerm(source: ReturnType<typeof vi.fn>, term: string): Promise<void> {
     for (let turn = 0; turn < 50; turn += 1) {
       if (source.mock.calls.some(call => call[0] === term)) break
@@ -92,6 +93,50 @@ describe('promptSearchSelect typing filter', () => {
     }
     for (let turn = 0; turn < 3; turn += 1) await nextTurn()
   }
+
+  const boundaryCases = [
+    {scenario: 'Up from the first result', keys: ['\u001b[A'], expected: 'last'},
+    {scenario: 'Down from the last result', keys: ['\u001b[B', '\u001b[B'], expected: 'first'}
+  ]
+
+  describe.each(['display labels', 'custom source'] as const)('%s', matcher => {
+    it.each(boundaryCases)('wraps $scenario within filtered, enabled results', async ({keys, expected}) => {
+      const input = new PassThrough()
+      const stdin = vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as unknown as typeof process.stdin)
+      const choices = [
+        {name: 'Outside filter', value: 'outside'},
+        {name: 'Skill one', value: 'first'},
+        {name: 'Skill disabled', value: 'disabled', disabled: true},
+        {name: 'Skill two', value: 'last'}
+      ]
+      const source = vi.fn((term: string) => choices.filter(choice => choice.name.toLowerCase().includes(term)))
+      const answer = matcher === 'display labels'
+        ? promptSelect('Pick a skill', choices, {filter: true})
+        : promptSearchSelect('Pick a skill', choices.length, source)
+      const settled = vi.fn()
+      void answer.then(settled, settled)
+      async function send(key: string): Promise<void> {
+        input.write(key)
+        for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+      }
+      try {
+        for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+        await send('missing')
+        await send('\r')
+        expect(settled).not.toHaveBeenCalled()
+        for (const _ of 'missing') await send('\u007f')
+        await send('skill')
+        for (const key of keys) await send(key)
+        await send('\r')
+        expect(settled).toHaveBeenCalledExactlyOnceWith(expected)
+      } finally {
+        if (!settled.mock.calls.length) input.write('\u0003')
+        await answer.catch(() => undefined)
+        stdin.mockRestore()
+        input.destroy()
+      }
+    })
+  })
 
   it('filters as keys arrive and submits the highlighted filtered row with Enter', async () => {
     const input = new PassThrough()
