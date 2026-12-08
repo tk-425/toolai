@@ -3,7 +3,8 @@ import {lstat, readFile} from 'node:fs/promises'
 import path from 'node:path'
 import pc from 'picocolors'
 import {detectConflicts, getDefaultBundleName} from '../../lib/centralize/naming.js'
-import {discoverSkills, SkillDiscoveryError} from '../../lib/centralize/discovery.js'
+import {AmbiguousStandaloneSourceError, discoverSkills, SkillDiscoveryError} from '../../lib/centralize/discovery.js'
+import type {StandaloneSourceChoice} from '../../lib/centralize/types.js'
 import {buildRemovalPlan, enumerateRemovalTargets, executeRemoval, listPresentSkillNames, resolveCentralizedSourceRepo} from '../../lib/centralize/engine.js'
 import {discoverConfiguredRepos, inspectRepo, resolvePath} from '../../lib/centralize/inspect.js'
 import {
@@ -130,6 +131,7 @@ async function buildCentralizedPreview(input: {
   selected: NonNullable<Awaited<ReturnType<typeof listCentralizedInstalls>>[number]>
   storedConfig: NonNullable<Awaited<ReturnType<typeof readStoredCentralizeConfig>>>
   usesLegacyRefreshCompat: boolean
+  standaloneSource?: StandaloneSourceChoice
 }): Promise<NonNullable<ReturnType<typeof parsePublishPreview>> | null> {
   const preview = input.usesLegacyRefreshCompat
     ? await runPublish(
@@ -138,7 +140,9 @@ async function buildCentralizedPreview(input: {
         input.storedConfig.prefix,
         true
       )
-    : await runRefresh(input.selected.installedRoot, true)
+    : input.standaloneSource
+      ? await runRefresh(input.selected.installedRoot, true, input.standaloneSource)
+      : await runRefresh(input.selected.installedRoot, true)
 
   return parsePublishPreview(preview)
 }
@@ -275,7 +279,20 @@ async function previewAndSyncInstall(
   action: 'update' | 'refresh'
 ): Promise<Exclude<FlowOutcome, 'no-chooser'>> {
   const usesLegacyRefreshCompat = action === 'update' && Boolean(!storedConfig.mode && storedConfig.installType)
-  const finalPreview = await withSpinner('Previewing centralized changes', () => buildCentralizedPreview({selected: selectedInstall, storedConfig, usesLegacyRefreshCompat}))
+  let standaloneSource: StandaloneSourceChoice | undefined
+  const preview = () => withSpinner('Previewing centralized changes', () => buildCentralizedPreview({
+    selected: selectedInstall, storedConfig, usesLegacyRefreshCompat, standaloneSource
+  }))
+  let finalPreview: Awaited<ReturnType<typeof preview>>
+  try {
+    finalPreview = await preview()
+  } catch (error) {
+    if (action !== 'refresh' || !(error instanceof AmbiguousStandaloneSourceError)) throw error
+    const relativePath = await promptSelect('Multiple source skills match. Which directory should this install use?',
+      error.relativePaths.map(value => ({name: value, value})))
+    standaloneSource = {sourceRepo: error.sourceRepo, relativePath}
+    finalPreview = await preview()
+  }
   if (!finalPreview) {
     command.log(formatWarning('Could not summarize the centralized preview.'))
     return 'after-output'
@@ -290,7 +307,9 @@ async function previewAndSyncInstall(
   const contentChangedSkills = getContentChangedSkills(finalPreview, diff)
   printLines(command.log.bind(command), formatPreviewSummary(selectedInstall, finalPreview, diff))
 
-  if (diff.added.length === 0 && diff.removed.length === 0 && contentChangedSkills.length === 0) {
+  if (standaloneSource) {
+    command.log(formatFieldValue(`Source directory to remember: ${formatPathValue(standaloneSource.relativePath)}`))
+  } else if (diff.added.length === 0 && diff.removed.length === 0 && contentChangedSkills.length === 0) {
     command.log(formatSuccess(action === 'refresh'
       ? 'Centralized install matches local source. No upstream check was performed.'
       : 'Source repo checked. Centralized install unchanged.'))
@@ -308,7 +327,10 @@ async function previewAndSyncInstall(
       false
     ))
   } else {
-    await withSpinner('Refreshing centralized changes', () => runRefresh(selectedInstall.installedRoot, false))
+    const installRoot = selectedInstall.installedRoot
+    await withSpinner('Refreshing centralized changes', () => standaloneSource
+      ? runRefresh(installRoot, false, standaloneSource)
+      : runRefresh(installRoot, false))
   }
   printLines(command.log.bind(command), formatSyncSummary(selectedInstall, finalPreview, diff))
 

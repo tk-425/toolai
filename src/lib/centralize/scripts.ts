@@ -5,7 +5,7 @@ import {
   refreshSkills,
   type PublishPreview
 } from './engine.js'
-import type {CentralizedInstall} from './types.js'
+import type {CentralizedInstall, StandaloneSourceChoice} from './types.js'
 
 export type {PublishPreview} from './engine.js'
 
@@ -65,8 +65,8 @@ export async function runPublish(sourceRepo: string, bundleName?: string, prefix
   return JSON.stringify(preview, null, 2)
 }
 
-export async function runRefresh(installedRoot: string, dryRun = false): Promise<string> {
-  const preview = await refreshSkills(installedRoot, dryRun)
+export async function runRefresh(installedRoot: string, dryRun = false, standaloneSource?: StandaloneSourceChoice): Promise<string> {
+  const preview = await refreshSkills(installedRoot, dryRun, {standaloneSource})
   return JSON.stringify(preview, null, 2)
 }
 

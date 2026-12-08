@@ -2,6 +2,7 @@ import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {afterEach, describe, expect, it, vi} from 'vitest'
+import type {StandaloneSourceChoice} from '../src/lib/centralize/types.js'
 
 const MODE_PROMPT = 'What would you like to do?'
 const PICKER_PROMPT = 'Which centralized install would you like to update?'
@@ -34,21 +35,24 @@ async function runInstallScenario(input: {
   dirtySource?: boolean
   noInstalls?: boolean
   remoteUpdate?: boolean
+  ambiguousSource?: boolean
   backAnswers: BackAnswer[]
 }) {
   const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-loop-'))
   const name = input.mode === 'refresh' ? 'pipeline' : 'agent-skills'
   const installRoot = join(root, name)
+  const sourceRepo = '/repo/vercel-labs/agent-skills'
+  const mode = input.ambiguousSource ? 'single-skill-direct-install' : 'multi-skill-bundle-with-symlinks'
   const installedSkills = input.installedSkills ?? ['vercel-a']
-  const previewSkills = input.previewSkills ?? ['vercel-a', 'vercel-b']
+  const previewSkills = input.previewSkills ?? (input.ambiguousSource ? installedSkills : ['vercel-a', 'vercel-b'])
   const backAnswers = [...input.backAnswers]
 
   await mkdir(installRoot, {recursive: true})
   await writeFile(
     join(installRoot, '.centralize-config.json'),
     JSON.stringify({
-      mode: 'multi-skill-bundle-with-symlinks',
-      sourceRepo: '/repo/vercel-labs/agent-skills',
+      mode,
+      sourceRepo,
       bundleName: name,
       prefix: 'vercel-',
       installedSkills
@@ -58,8 +62,10 @@ async function runInstallScenario(input: {
   const logs: string[] = []
   const logsAtBack: string[][] = []
   let previewAtConfirmation: string[] = []
-  const promptSelect = vi.fn(async (message: string, _choices?: Array<{name: string; value: string}>) =>
-    message === MODE_PROMPT ? input.mode ?? 'update' : installRoot)
+  const promptSelect = vi.fn(async (message: string, _choices?: Array<{name: string; value: string}>) => {
+    if (message === MODE_PROMPT) return input.mode ?? 'update'
+    return input.ambiguousSource ? 'skills/vercel-a' : installRoot
+  })
   const promptSearchSelect = vi.fn(async (message: string, _total?: number, _source?: (term: string) => Array<{name: string; value: string}>) =>
     message === LOCAL_PICKER_PROMPT ? installRoot : installRoot)
   const promptConfirm = vi.fn(async (message: string) => {
@@ -75,18 +81,23 @@ async function runInstallScenario(input: {
     }
     return true
   })
-  const runRefresh = vi.fn(async (_installRoot: string, dryRun: boolean) => dryRun
-    ? JSON.stringify({
-        mode: 'multi-skill-bundle-with-symlinks',
-        dryRun: true,
-        bundleName: name,
-        prefix: 'vercel-',
-        discoveredSkills: previewSkills,
-        installedSkills: previewSkills,
-        contentChangedSkills: input.contentChangedSkills ?? [],
-        publishedTo: input.differentTarget ? join(root, 'other') : installRoot
-      })
-    : '')
+  const runRefresh = vi.fn(async (_installRoot: string, dryRun: boolean, source?: StandaloneSourceChoice) => {
+    if (!dryRun) return ''
+    if (input.ambiguousSource && !source) {
+      const {AmbiguousStandaloneSourceError} = await import('../src/lib/centralize/discovery.js')
+      throw new AmbiguousStandaloneSourceError('vercel-a', sourceRepo, ['plugin/vercel-a', 'skills/vercel-a'])
+    }
+    return JSON.stringify({
+      mode,
+      dryRun: true,
+      bundleName: name,
+      prefix: 'vercel-',
+      discoveredSkills: previewSkills,
+      installedSkills: previewSkills,
+      contentChangedSkills: input.contentChangedSkills ?? [],
+      publishedTo: input.differentTarget ? join(root, 'other') : installRoot
+    })
+  })
 
   let pulled = false
   const inspectUpstreamStatus = vi.fn(async (_repo: string, options?: {fetch?: boolean}) =>
@@ -117,11 +128,11 @@ async function runInstallScenario(input: {
   })
   vi.doMock('../src/lib/centralize/scripts.js', () => ({
     listCentralizedInstalls: vi.fn().mockResolvedValue(input.noInstalls ? [] : [{
-      kind: 'bundle',
-      mode: 'multi-skill-bundle-with-symlinks',
+      kind: input.ambiguousSource ? 'standalone' : 'bundle',
+      mode,
       name,
       prefix: 'vercel-',
-      sourceRepo: '/repo/vercel-labs/agent-skills',
+      sourceRepo,
       installedRoot: installRoot
     }]),
     inspectUpstreamStatus,
@@ -210,6 +221,21 @@ describe('centralize refresh from local source', () => {
     expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, true]])
     expect(verifyInstallContentMatchesSource).not.toHaveBeenCalled()
     expect(logsAtBack.map(logs => logs.at(-1))).toEqual(['- vercel-b', '- vercel-b'])
+  })
+
+  it.each([false, true])('applies an explicit source with unchanged content only when confirmed (%s)', async proceed => {
+    const {installRoot, promptSelect, promptConfirm, runRefresh, previewAtConfirmation, verifyInstallContentMatchesSource} =
+      await runInstallScenario({mode: 'refresh', ambiguousSource: true, proceed, backAnswers: [false]})
+    const choice = {sourceRepo: '/repo/vercel-labs/agent-skills', relativePath: 'skills/vercel-a'}
+
+    expect(promptSelect.mock.calls[1]?.[1]).toEqual([
+      {name: 'plugin/vercel-a', value: 'plugin/vercel-a'}, {name: 'skills/vercel-a', value: 'skills/vercel-a'}
+    ])
+    expect(previewAtConfirmation).toContainEqual(expect.stringContaining('Source directory to remember: skills/vercel-a'))
+    expect(promptConfirm).toHaveBeenNthCalledWith(1, LOCAL_PROCEED_PROMPT)
+    expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, true, choice],
+      ...(proceed ? [[installRoot, false, choice]] : [])])
+    expect(verifyInstallContentMatchesSource).toHaveBeenCalledTimes(proceed ? 1 : 0)
   })
 
   it('does not offer to return to a refresh picker that was not shown', async () => {

@@ -119,6 +119,49 @@ describe('centralize engine', () => {
     await expect(readFile(join(installRoot, 'notes.md'), 'utf8')).rejects.toMatchObject({code: 'ENOENT'})
   })
 
+  it('only records an explicit standalone source on apply and never falls back to a duplicate', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-source-choice-'))
+    tempRoots.push(root)
+    const sourceRepo = join(root, 'repo')
+    const centralRoot = join(root, 'central')
+    const relativePath = 'skills/ego-browser'
+    const pluginPath = 'plugins/ego/skills/ego-browser'
+    const {publishSkills, refreshSkills} = await import('../src/lib/centralize/engine.js')
+    const {verifyInstallContentMatchesSource} = await import('../src/lib/centralize/verify.js')
+    await createSkill(sourceRepo, relativePath, 'ego-browser')
+    const {publishedTo: installRoot} = await publishSkills(sourceRepo, undefined, '', false, {centralRoot})
+    const configPath = join(installRoot, '.centralize-config.json')
+    const initialConfig = await readFile(configPath, 'utf8')
+    await createSkill(sourceRepo, pluginPath, 'ego-browser')
+    await writeFile(join(sourceRepo, pluginPath, 'plugin-only.md'), 'not the standalone skill')
+    const options = {centralRoot, standaloneSource: {sourceRepo, relativePath}}
+
+    await expect(refreshSkills(installRoot, true, {centralRoot})).rejects.toMatchObject({
+      message: 'multiple source skills match registered name: ego-browser',
+      relativePaths: [pluginPath, relativePath]
+    })
+    await expect(refreshSkills(installRoot, true, {
+      centralRoot, standaloneSource: {sourceRepo: centralRoot, relativePath}
+    })).rejects.toThrow('source selection no longer matches')
+    await expect(refreshSkills(installRoot, true, options)).resolves.toMatchObject({contentChangedSkills: []})
+    expect(await readFile(configPath, 'utf8')).toBe(initialConfig)
+    await expect(refreshSkills(installRoot, false, options)).resolves.toMatchObject({contentChangedSkills: []})
+    expect(JSON.parse(await readFile(configPath, 'utf8'))).toMatchObject({sourceRepo, sourceSkillPath: relativePath})
+    await expect(verifyInstallContentMatchesSource(installRoot)).resolves.toMatchObject({ok: true})
+
+    await writeFile(join(sourceRepo, relativePath, 'entry-only.md'), 'canonical skill update')
+    await expect(refreshSkills(installRoot, false, {centralRoot})).resolves.toMatchObject({contentChangedSkills: ['ego-browser']})
+    expect(await readFile(join(installRoot, 'entry-only.md'), 'utf8')).toBe('canonical skill update')
+    await expect(readFile(join(installRoot, 'plugin-only.md'), 'utf8')).rejects.toMatchObject({code: 'ENOENT'})
+    const savedConfig = await readFile(configPath, 'utf8')
+    await createSkill(sourceRepo, relativePath, 'renamed-skill')
+    await expect(refreshSkills(installRoot, false, {centralRoot})).rejects.toThrow('skills/ego-browser')
+    await expect(verifyInstallContentMatchesSource(installRoot)).rejects.toThrow('skills/ego-browser')
+    await rename(join(sourceRepo, relativePath), join(sourceRepo, 'old-entry'))
+    await expect(refreshSkills(installRoot, false, {centralRoot})).rejects.toThrow('skills/ego-browser')
+    expect(await readFile(configPath, 'utf8')).toBe(savedConfig)
+  })
+
   it('publishes bundle installs and lists them without shell scripts', async () => {
     const root = await mkdtemp(join(tmpdir(), 'toolai-centralize-engine-'))
     tempRoots.push(root)

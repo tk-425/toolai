@@ -12,6 +12,7 @@ interface StoredInstallConfig {
   prefix: string
   discoveredSkills?: string[]
   installedSkills?: string[]
+  sourceSkillPath?: string
 }
 
 async function pathInfo(candidate: string) {
@@ -104,7 +105,7 @@ export async function verifyInstallContentMatchesSource(installRoot: string): Pr
   const config = await readStoredInstallConfig(installRoot)
   const mode = config.mode ?? config.installType
   if (mode === 'single-skill-direct-install') {
-    const source = await discoverRegisteredStandaloneSkill(config.sourceRepo, config.discoveredSkills)
+    const source = await discoverRegisteredStandaloneSkill(config.sourceRepo, config.discoveredSkills, config.sourceSkillPath)
     const differs = await directoriesDiffer(source.path, installRoot)
     return {ok: !differs, checkedPaths: [installRoot], failures: differs ? [installRoot] : []}
   }

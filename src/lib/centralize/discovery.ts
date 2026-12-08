@@ -39,6 +39,12 @@ async function collectSkills(
 
 export class SkillDiscoveryError extends Error {}
 
+export class AmbiguousStandaloneSourceError extends SkillDiscoveryError {
+  constructor(name: string, readonly sourceRepo: string, readonly relativePaths: string[]) {
+    super(`multiple source skills match registered name: ${name}`)
+  }
+}
+
 async function scanSkills(sourceRepo: string) {
   const ignoredPrefixes = await getIgnoredPrefixes(sourceRepo)
   const rootSkill = await readSkillMetadata(sourceRepo, true)
@@ -49,7 +55,8 @@ async function scanSkills(sourceRepo: string) {
 
 export async function discoverRegisteredStandaloneSkill(
   sourceRepo: string,
-  registeredNames: string[] | undefined
+  registeredNames: string[] | undefined,
+  sourceSkillPath?: string
 ): Promise<DiscoveredSkill> {
   if (!Array.isArray(registeredNames) || registeredNames.length !== 1 || !registeredNames[0]) {
     throw new SkillDiscoveryError('standalone install must register exactly one source skill name')
@@ -59,8 +66,15 @@ export async function discoverRegisteredStandaloneSkill(
   const {rootSkill, nestedSkills} = await scanSkills(sourceRepo)
   const matches = nestedSkills.filter(skill => skill.name === name)
   if (rootSkill?.name === name) matches.push(rootSkill)
+  const relativeSkillPath = (skill: DiscoveredSkill) => relative(sourceRepo, skill.path).split(path.sep).join('/') || '.'
+  if (sourceSkillPath !== undefined) {
+    const selected = matches.find(skill => relativeSkillPath(skill) === sourceSkillPath)
+    if (!selected) throw new SkillDiscoveryError(`registered source skill not found at ${sourceSkillPath}: ${name}`)
+    return selected
+  }
+
   if (matches.length === 0) throw new SkillDiscoveryError(`registered source skill not found: ${name}`)
-  if (matches.length > 1) throw new SkillDiscoveryError(`multiple source skills match registered name: ${name}`)
+  if (matches.length > 1) throw new AmbiguousStandaloneSourceError(name, sourceRepo, matches.map(relativeSkillPath).sort())
   return matches[0]
 }
 
