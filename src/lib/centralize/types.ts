@@ -19,6 +19,11 @@ export interface DiscoveredSkill {
   isRoot: boolean
 }
 
+export interface StandaloneSourceChoice {
+  sourceRepo: string
+  relativePath: string
+}
+
 export interface RepoInspection {
   repoPath: string
   layout: RepoLayout
