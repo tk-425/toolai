@@ -1,5 +1,6 @@
 # Agent config
 .agents/
+.antigravity/
 .claude/
 .codex/
 .opencode/
@@ -15,6 +16,7 @@ graphify-out/
 .code-review-graph/
 .codegraph/
 .trail/
+.pipeline/
 
 # Tool config
 .mcp.json
