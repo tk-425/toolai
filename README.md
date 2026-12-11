@@ -6,7 +6,7 @@ Interactive CLI for managing AI coding agent skills and agents across multiple t
 
 AI coding agents (Claude Code, Gemini CLI, Cursor, Codex, etc.) each store skills and agents in their own directories. `toolai` lets you:
 
-- **Link** skills/agents from your configured centralized store into any or all agent directories via symlinks
+- **Link** skills/agents from your configured centralized store into agent directories via symlinks, or copy project skills for Antigravity
 - **Centralize** skills from source repos into the shared store, with bundle and prefix support
 
 Instead of manually copying or symlinking files per-agent, you get an interactive multi-select flow that handles everything.
@@ -127,9 +127,12 @@ Flow:
 1. **Scope** — project or global
 2. **Operation** — add or remove
 3. **Select items** — checkbox selection with `space` to toggle, `enter` to confirm. Bundles appear as single rows (e.g., `expo (bundle)`)
-4. **Select targets** — choose which agent directories to link into
+4. **Select targets** — choose which agent directories to link or copy into
 
-Project targets: `.claude/skills`, `.codex/skills`, `.gemini/skills`, `.cursor/skills`, `.agents/skills`, `.opencode/skills`, `.qwen/skills`, `.grok/skills`, `.pi/skills`, `.omp/skills`
+Project symlink targets: `.claude/skills`, `.codex/skills`, `.gemini/skills`, `.cursor/skills`, `.agents/skills`, `.opencode/skills`, `.qwen/skills`, `.grok/skills`, `.pi/skills`, `.omp/skills`.
+
+**Antigravity (agy)** is a Project → Add target only. It copies the selected skill folders into `.antigravity/skills` and registers that path in `.agents/skills.json`. Toolai creates the manifest if needed, or appends the entry without changing existing entries. If the manifest is invalid, Antigravity is skipped and other selected targets still run. Copies are snapshots: Add does not overwrite them, and Remove does not delete them.
+
 Project scope is anchored to the directory where you run `toolai`. The built-in project target set is always shown, even before those platform folders exist, and targets are displayed relative to that current project directory (for example `.agents/skills`).
 If no items are available, or everything is already linked in `add` mode, the flow exits with a message instead of opening an empty checkbox prompt.
 Long item and target lists show a count plus arrow-key guidance when more entries are available than fit in the initial viewport.

@@ -51,7 +51,8 @@ describe('platform targets', () => {
       {label: 'Qwen', path: '.qwen/skills', resolvedPath: '/repo/.qwen/skills'},
       {label: 'Grok', path: '.grok/skills', resolvedPath: '/repo/.grok/skills'},
       {label: 'Pi', path: '.pi/skills', resolvedPath: '/repo/.pi/skills'},
-      {label: 'OMP', path: '.omp/skills', resolvedPath: '/repo/.omp/skills'}
+      {label: 'OMP', path: '.omp/skills', resolvedPath: '/repo/.omp/skills'},
+      {label: 'Antigravity (agy)', path: '.antigravity/skills', resolvedPath: '/repo/.antigravity/skills', delivery: 'antigravity-copy'}
     ])
 
     await expect(buildPlatformTargets('project', 'agents', [
@@ -60,6 +61,18 @@ describe('platform targets', () => {
     ], async () => false, '/repo')).resolves.toContainEqual(
       {label: 'Grok', path: '.grok/agents', resolvedPath: '/repo/.grok/agents'}
     )
+  })
+
+  it('does not offer the Antigravity copy target for Global, Remove, or agent files', async () => {
+    const inputs = [
+      ['global', 'skills', 'add'],
+      ['project', 'skills', 'remove'],
+      ['project', 'agents', 'add']
+    ] as const
+    for (const [scope, kind, operation] of inputs) {
+      const targets = await buildPlatformTargets(scope, kind, DEFAULT_PLATFORM_CONFIG, undefined, '/repo', operation)
+      expect(targets.map(target => target.label)).not.toContain('Antigravity (agy)')
+    }
   })
 
   it('anchors project targets to the current working directory', async () => {
@@ -75,7 +88,8 @@ describe('platform targets', () => {
       {label: 'Qwen', path: '.qwen/skills', resolvedPath: '/repo/src/lib/.qwen/skills'},
       {label: 'Grok', path: '.grok/skills', resolvedPath: '/repo/src/lib/.grok/skills'},
       {label: 'Pi', path: '.pi/skills', resolvedPath: '/repo/src/lib/.pi/skills'},
-      {label: 'OMP', path: '.omp/skills', resolvedPath: '/repo/src/lib/.omp/skills'}
+      {label: 'OMP', path: '.omp/skills', resolvedPath: '/repo/src/lib/.omp/skills'},
+      {label: 'Antigravity (agy)', path: '.antigravity/skills', resolvedPath: '/repo/src/lib/.antigravity/skills', delivery: 'antigravity-copy'}
     ])
   })
 
@@ -99,7 +113,8 @@ describe('platform targets', () => {
       {label: 'Qwen', path: '.qwen/skills', resolvedPath: '/Users/me/project/src/lib/.qwen/skills'},
       {label: 'Grok', path: '.grok/skills', resolvedPath: '/Users/me/project/src/lib/.grok/skills'},
       {label: 'Pi', path: '.pi/skills', resolvedPath: '/Users/me/project/src/lib/.pi/skills'},
-      {label: 'OMP', path: '.omp/skills', resolvedPath: '/Users/me/project/src/lib/.omp/skills'}
+      {label: 'OMP', path: '.omp/skills', resolvedPath: '/Users/me/project/src/lib/.omp/skills'},
+      {label: 'Antigravity (agy)', path: '.antigravity/skills', resolvedPath: '/Users/me/project/src/lib/.antigravity/skills', delivery: 'antigravity-copy'}
     ])
   })
 })
