@@ -41,7 +41,7 @@ export async function buildPlatformTargets(
       path: `${root}/${suffix}`,
       resolvedPath: path.join(projectRoot, root, suffix)
     }))
-    if (kind === 'skills' && operation === 'add') {
+    if (kind === 'skills') {
       targets.push({
         label: 'Antigravity (agy)',
         path: ANTIGRAVITY_SKILLS_PATH,
