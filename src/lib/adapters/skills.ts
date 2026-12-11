@@ -3,7 +3,8 @@ import {
   copyAntigravitySkill,
   hasAntigravityRegistration,
   isAntigravitySkillCopy,
-  registerAntigravitySkills
+  registerAntigravitySkills,
+  removeAntigravitySkill
 } from './antigravity-skills.js'
 import {getConfiguredSkillsRoot} from '../config/toolai-config.js'
 import {ensureSymlink, removeSymlinkOnly} from '../fs/symlinks.js'
@@ -23,13 +24,14 @@ async function readChildDirectories(dir: string): Promise<string[]> {
 
 async function getSkillDestinations(scope: Scope, operation: Operation) {
   const entries = await getSkillTargets(scope, operation)
-  const registered = entries.some(entry => entry.delivery === 'antigravity-copy') &&
+  const registered = operation === 'add' &&
+    entries.some(entry => entry.delivery === 'antigravity-copy') &&
     await hasAntigravityRegistration(process.cwd())
   return entries.map(entry => ({
     ...entry,
     resolvedPath: resolvePath(entry.resolvedPath),
     isInstalled: (candidate: string) => entry.delivery === 'antigravity-copy'
-      ? registered ? isAntigravitySkillCopy(candidate) : false
+      ? (operation === 'remove' || registered) ? isAntigravitySkillCopy(candidate) : false
       : pathIsSymlink(candidate)
   }))
 }
@@ -218,7 +220,7 @@ export function createSkillsAdapter(log: (line: string) => void) {
         const target = targetsByName.get(targetName)
         if (!target) continue
         const resolvedTarget = resolvePath(target.resolvedPath)
-        if (target.delivery === 'antigravity-copy') {
+        if (operation === 'add' && target.delivery === 'antigravity-copy') {
           try {
             await registerAntigravitySkills(process.cwd())
           } catch (error) {
@@ -237,6 +239,15 @@ export function createSkillsAdapter(log: (line: string) => void) {
                   ? await copyAntigravitySkill(source, linkTarget)
                   : await ensureSymlink(source, linkTarget)
                 lines.push(`[${targetName}] ${member}: ${result}`)
+              } catch (error) {
+                lines.push(
+                  `[${targetName}] ${member}: ${'message' in (error as Error) ? (error as Error).message : 'failed'}`
+                )
+              }
+            } else if (target.delivery === 'antigravity-copy') {
+              try {
+                const removed = await removeAntigravitySkill(linkTarget)
+                lines.push(`[${targetName}] ${member}: ${removed ? 'removed' : 'not found or not an Antigravity skill copy'}`)
               } catch (error) {
                 lines.push(
                   `[${targetName}] ${member}: ${'message' in (error as Error) ? (error as Error).message : 'failed'}`

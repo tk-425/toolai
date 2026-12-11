@@ -216,14 +216,53 @@ describe('Antigravity project skills', () => {
     expect(await readFile(path.dirname(copies), 'utf8')).toBe('user file')
   })
 
-  it('does not write a manifest for an existing target or offer Antigravity for Remove', async () => {
+  it('does not write a manifest for an existing target and removes Antigravity skill copies while preserving the manifest', async () => {
     await adapter.apply('project', 'add', ['solo'], ['Gemini'])
     const gemini = path.join(project, '.gemini/skills/solo')
     expect((await lstat(gemini)).isSymbolicLink()).toBe(true)
     await expect(lstat(manifest)).rejects.toMatchObject({code: 'ENOENT'})
-    await adapter.apply('project', 'add', ['solo'], [label])
-    expect((await adapter.discoverTargets('project', 'remove', ['solo'])).map(target => target.name)).toEqual(['Gemini'])
-    await expect(adapter.apply('project', 'remove', ['solo'], [label])).resolves.toEqual([])
-    expect((await lstat(path.join(copies, 'solo'))).isDirectory()).toBe(true)
+
+    await adapter.apply('project', 'add', ['solo', 'alpha'], [label])
+    const manifestBefore = await readFile(manifest, 'utf8')
+    expect((await adapter.discoverTargets('project', 'remove', ['solo'])).map(target => target.name)).toEqual(['Gemini', label])
+
+    await expect(adapter.apply('project', 'remove', ['solo'], [label])).resolves.toEqual([`[${label}] solo: removed`])
+    await expect(lstat(path.join(copies, 'solo'))).rejects.toMatchObject({code: 'ENOENT'})
+    expect((await lstat(path.join(copies, 'alpha'))).isDirectory()).toBe(true)
+    expect((await lstat(gemini)).isSymbolicLink()).toBe(true)
+    expect(await readFile(manifest, 'utf8')).toBe(manifestBefore)
+  })
+
+  it('discovers and removes Antigravity skill copies even when the manifest is absent', async () => {
+    await adapter.apply('project', 'add', ['alpha'], [label])
+    await rm(manifest)
+    expect(await adapter.discoverItems('project', 'remove')).toContainEqual(
+      expect.objectContaining({name: 'pack', kind: 'bundle'})
+    )
+    expect((await adapter.discoverTargets('project', 'remove', ['alpha'])).map(target => target.name)).toEqual([label])
+    await expect(adapter.apply('project', 'remove', ['alpha'], [label])).resolves.toEqual([`[${label}] alpha: removed`])
+    await expect(lstat(path.join(copies, 'alpha'))).rejects.toMatchObject({code: 'ENOENT'})
+    await expect(lstat(manifest)).rejects.toMatchObject({code: 'ENOENT'})
+  })
+
+  it('refuses to remove symlinks, files, non-skill directories, or entries under symlinked parents', async () => {
+    await mkdir(path.join(copies, 'beta'), {recursive: true})
+    await writeFile(path.join(copies, 'solo'), 'user file')
+    await symlink(path.join(store, 'alpha'), path.join(copies, 'alpha'), 'dir')
+
+    await expect(adapter.apply('project', 'remove', ['solo', 'alpha', 'beta'], [label])).resolves.toEqual([
+      `[${label}] solo: not found or not an Antigravity skill copy`,
+      `[${label}] alpha: not found or not an Antigravity skill copy`,
+      `[${label}] beta: not found or not an Antigravity skill copy`
+    ])
+    expect(await readFile(path.join(copies, 'solo'), 'utf8')).toBe('user file')
+    expect((await lstat(path.join(copies, 'alpha'))).isSymbolicLink()).toBe(true)
+    expect((await lstat(path.join(copies, 'beta'))).isDirectory()).toBe(true)
+
+    await rm(path.dirname(copies), {recursive: true})
+    await symlink(store, path.dirname(copies), 'dir')
+    const symlinkParentResult = await adapter.apply('project', 'remove', ['solo'], [label])
+    expect(symlinkParentResult[0]).toContain('Expected a real directory')
+    expect((await lstat(path.join(store, 'solo'))).isDirectory()).toBe(true)
   })
 })

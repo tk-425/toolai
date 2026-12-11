@@ -131,7 +131,7 @@ Flow:
 
 Project symlink targets: `.claude/skills`, `.codex/skills`, `.gemini/skills`, `.cursor/skills`, `.agents/skills`, `.opencode/skills`, `.qwen/skills`, `.grok/skills`, `.pi/skills`, `.omp/skills`.
 
-**Antigravity (agy)** is a Project → Add target only. It copies the selected skill folders into `.antigravity/skills` and registers that path in `.agents/skills.json`. Toolai creates the manifest if needed, or appends the entry without changing existing entries. If the manifest is invalid, Antigravity is skipped and other selected targets still run. Copies are snapshots: Add does not overwrite them, and Remove does not delete them.
+**Antigravity (agy)** is a Project-only target (`Add` and `Remove`). On Add, it copies the selected skill folders into `.antigravity/skills` and registers that path in `.agents/skills.json` (creating the manifest if needed, or appending the entry without changing existing entries; if the manifest is invalid, Antigravity is skipped and other selected targets still run). Copies are snapshots: Add does not overwrite them. On Remove, it deletes only verified skill copy directories (real directories containing `SKILL.md`) under `.antigravity/skills` and leaves `.agents/skills.json` untouched.
 
 Project scope is anchored to the directory where you run `toolai`. The built-in project target set is always shown, even before those platform folders exist, and targets are displayed relative to that current project directory (for example `.agents/skills`).
 If no items are available, or everything is already linked in `add` mode, the flow exits with a message instead of opening an empty checkbox prompt.
