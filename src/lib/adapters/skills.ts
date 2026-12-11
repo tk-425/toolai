@@ -1,4 +1,10 @@
 import {getSkillTargets} from '../config/platform-targets.js'
+import {
+  copyAntigravitySkill,
+  hasAntigravityRegistration,
+  isAntigravitySkillCopy,
+  registerAntigravitySkills
+} from './antigravity-skills.js'
 import {getConfiguredSkillsRoot} from '../config/toolai-config.js'
 import {ensureSymlink, removeSymlinkOnly} from '../fs/symlinks.js'
 import path from 'node:path'
@@ -15,13 +21,23 @@ async function readChildDirectories(dir: string): Promise<string[]> {
     .sort()
 }
 
-async function countLinked(targetPaths: string[], entry: string): Promise<number> {
+async function getSkillDestinations(scope: Scope, operation: Operation) {
+  const entries = await getSkillTargets(scope, operation)
+  const registered = entries.some(entry => entry.delivery === 'antigravity-copy') &&
+    await hasAntigravityRegistration(process.cwd())
+  return entries.map(entry => ({
+    ...entry,
+    resolvedPath: resolvePath(entry.resolvedPath),
+    isInstalled: (candidate: string) => entry.delivery === 'antigravity-copy'
+      ? registered ? isAntigravitySkillCopy(candidate) : false
+      : pathIsSymlink(candidate)
+  }))
+}
+
+async function countLinked(targets: Awaited<ReturnType<typeof getSkillDestinations>>, entry: string): Promise<number> {
   let count = 0
-  for (const target of targetPaths) {
-    const candidate = path.join(target, entry)
-    if (await pathIsSymlink(candidate)) {
-      count += 1
-    }
+  for (const target of targets) {
+    if (await target.isInstalled(path.join(target.resolvedPath, entry))) count += 1
   }
   return count
 }
@@ -111,9 +127,8 @@ export function createSkillsAdapter(log: (line: string) => void) {
   return {
     async discoverItems(scope: Scope, operation: Operation): Promise<DiscoveredItem[]> {
       log(`discover skills ${scope} ${operation}`)
-      const targetEntries = await getSkillTargets(scope)
-      const targetPaths = targetEntries.map(entry => resolvePath(entry.resolvedPath))
-      const totalTargets = targetPaths.length || 1
+      const targets = await getSkillDestinations(scope, operation)
+      const totalTargets = targets.length || 1
 
       const {aliases, standalones} = await readSkillNames()
       const bundleMembership = detectBundles(aliases)
@@ -125,7 +140,7 @@ export function createSkillsAdapter(log: (line: string) => void) {
 
       for (const alias of aliases.keys()) {
         if (alias === 'gstack') continue
-        const linkedCount = await countLinked(targetPaths, alias)
+        const linkedCount = await countLinked(targets, alias)
         linkedCounts.set(alias, linkedCount)
       }
 
@@ -147,7 +162,7 @@ export function createSkillsAdapter(log: (line: string) => void) {
       for (const standalone of standalones) {
         const childDirectories = await readChildDirectories(path.join(skillsRoot, standalone))
         if (shouldHideStandaloneBundleSource(standalone, bundleNames, bundleMembership, childDirectories)) continue
-        const linkedCount = await countLinked(targetPaths, standalone)
+        const linkedCount = await countLinked(targets, standalone)
         if (operation === 'remove' && linkedCount === 0) continue
         entries.push({
           name: standalone,
@@ -169,25 +184,21 @@ export function createSkillsAdapter(log: (line: string) => void) {
       log(`discover skill targets ${scope} ${operation}`)
       const {aliases} = await readSkillNames()
       const bundleMembership = detectBundles(aliases)
-      const entries = (await getSkillTargets(scope)).map(entry => ({
-        name: entry.label,
-        path: entry.path,
-        resolved: resolvePath(entry.resolvedPath)
-      }))
+      const entries = await getSkillDestinations(scope, operation)
 
       const result: TargetEntry[] = []
       for (const entry of entries) {
         const linkedCount = selectedItems.length
           ? (await Promise.all(selectedItems.flatMap(item => {
               const members = bundleMembership.get(item) ?? [item]
-              return members.map(member => pathIsSymlink(path.join(entry.resolved, member)))
+              return members.map(member => entry.isInstalled(path.join(entry.resolvedPath, member)))
             })))
               .filter(Boolean).length
           : 0
         if (!targetVisible(operation, linkedCount)) continue
         const totalItems = selectedItems.reduce((sum, item) => sum + (bundleMembership.get(item)?.length ?? 1), 0) || 1
         result.push({
-          name: entry.name,
+          name: entry.label,
           path: entry.path,
           marker: getLinkMarker(linkedCount, totalItems),
           detail: selectedItems.length ? `linked ${linkedCount}/${totalItems}` : undefined
@@ -201,12 +212,20 @@ export function createSkillsAdapter(log: (line: string) => void) {
       log(`apply skill changes ${scope} ${operation}`)
       const {aliases} = await readSkillNames()
       const bundleMembership = detectBundles(aliases)
-      const targetsByName = new Map<string, string>((await getSkillTargets(scope)).map(entry => [entry.label, entry.resolvedPath]))
+      const targetsByName = new Map((await getSkillTargets(scope, operation)).map(entry => [entry.label, entry]))
       const lines: string[] = []
       for (const targetName of selectedTargets) {
-        const targetPath = targetsByName.get(targetName)
-        if (!targetPath) continue
-        const resolvedTarget = resolvePath(targetPath)
+        const target = targetsByName.get(targetName)
+        if (!target) continue
+        const resolvedTarget = resolvePath(target.resolvedPath)
+        if (target.delivery === 'antigravity-copy') {
+          try {
+            await registerAntigravitySkills(process.cwd())
+          } catch (error) {
+            lines.push(`[${targetName}] ${error instanceof Error ? error.message : 'registration failed'}`)
+            continue
+          }
+        }
         for (const item of selectedItems) {
           const members = bundleMembership.get(item) ?? [item]
           for (const member of members) {
@@ -214,7 +233,9 @@ export function createSkillsAdapter(log: (line: string) => void) {
             const source = path.join(resolvePath(await getConfiguredSkillsRoot()), member)
             if (operation === 'add') {
               try {
-                const result = await ensureSymlink(source, linkTarget)
+                const result = target.delivery === 'antigravity-copy'
+                  ? await copyAntigravitySkill(source, linkTarget)
+                  : await ensureSymlink(source, linkTarget)
                 lines.push(`[${targetName}] ${member}: ${result}`)
               } catch (error) {
                 lines.push(
