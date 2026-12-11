@@ -121,3 +121,12 @@ export async function copyAntigravitySkill(source: string, target: string): Prom
     throw error
   }
 }
+
+export async function removeAntigravitySkill(target: string): Promise<boolean> {
+  const root = path.dirname(target)
+  await realDirectory(path.dirname(root))
+  await realDirectory(root)
+  if (!await isAntigravitySkillCopy(target)) return false
+  await rm(target, {recursive: true})
+  return true
+}

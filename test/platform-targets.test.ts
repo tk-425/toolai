@@ -63,13 +63,22 @@ describe('platform targets', () => {
     )
   })
 
-  it('does not offer the Antigravity copy target for Global, Remove, or agent files', async () => {
-    const inputs = [
+  it('offers the Antigravity copy target for Project skills Remove, and not for Global or agent files', async () => {
+    const projectRemove = await buildPlatformTargets('project', 'skills', DEFAULT_PLATFORM_CONFIG, undefined, '/repo', 'remove')
+    expect(projectRemove).toContainEqual({
+      label: 'Antigravity (agy)',
+      path: '.antigravity/skills',
+      resolvedPath: '/repo/.antigravity/skills',
+      delivery: 'antigravity-copy'
+    })
+
+    const excluded = [
       ['global', 'skills', 'add'],
-      ['project', 'skills', 'remove'],
-      ['project', 'agents', 'add']
+      ['global', 'skills', 'remove'],
+      ['project', 'agents', 'add'],
+      ['project', 'agents', 'remove']
     ] as const
-    for (const [scope, kind, operation] of inputs) {
+    for (const [scope, kind, operation] of excluded) {
       const targets = await buildPlatformTargets(scope, kind, DEFAULT_PLATFORM_CONFIG, undefined, '/repo', operation)
       expect(targets.map(target => target.label)).not.toContain('Antigravity (agy)')
     }
