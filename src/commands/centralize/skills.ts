@@ -165,11 +165,11 @@ async function selectPrefix(command: Command, suggestedPrefix: string): Promise<
 
 type FlowOutcome = 'no-chooser' | 'after-output' | 'after-prompt'
 
-async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
+async function runUpdateFlow(command: Command): Promise<void> {
   const installs = await withSpinner('Discovering centralized installs', () => listCentralizedInstalls())
   if (installs.length === 0) {
     command.log(formatWarning('No centralized installs were found.'))
-    return 'no-chooser'
+    return
   }
 
   const sources = await withSpinner('Resolving installed sources', () => Promise.all(installs.map(async install => ({
@@ -186,22 +186,39 @@ async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
     if (status.state === 'check_failed') command.log(formatWarning(`Could not check upstream for ${formatPathValue(repo)}.`))
   }
 
-  const candidates = sources.filter(install => statusByRepo.get(install.sourceRepo)?.state === 'behind')
+  const candidates = sources
+    .filter(install => statusByRepo.get(install.sourceRepo)?.state === 'behind')
+    .sort(compareCentralizedInstallChoices)
   if (candidates.length === 0) {
     command.log(formatWarning('No upstream updates were confirmed.'))
-    return 'no-chooser'
+    return
   }
 
+  const pending = new Map(candidates.map(install => [install.installedRoot, install]))
+  await runFlowLoop(command, async () => {
+    if (pending.size === 0) {
+      command.log(formatSuccess('No pending updates remain.'))
+      return 'no-chooser'
+    }
+    return updatePendingInstall(command, pending, statusByRepo)
+  })
+}
+
+async function updatePendingInstall(
+  command: Command,
+  pending: Map<string, CentralizedInstall>,
+  statusByRepo: Map<string, Awaited<ReturnType<typeof inspectUpstreamStatus>>>
+): Promise<FlowOutcome> {
   const selectedRoot = await promptSelect(
     'Which centralized install would you like to update?',
-    candidates.sort(compareCentralizedInstallChoices).map(install => ({
+    [...pending.values()].map(install => ({
       name: formatCentralizedInstallChoice(install),
       value: install.installedRoot
     })),
     {filter: true}
   )
 
-  const selectedInstall = candidates.find(install => install.installedRoot === selectedRoot)
+  const selectedInstall = pending.get(selectedRoot)
   if (!selectedInstall) return 'after-prompt'
 
   const sourceInspection = await withSpinner('Inspecting source repo', () => inspectRepo(selectedInstall.sourceRepo)).catch(() => undefined)
@@ -216,8 +233,9 @@ async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
     return 'after-output'
   }
 
-  if (sourceInspection?.isGitRepo) {
-    const behindCount = statusByRepo.get(selectedInstall.sourceRepo)?.behindCount
+  const status = statusByRepo.get(selectedInstall.sourceRepo)
+  if (sourceInspection?.isGitRepo && status) {
+    const behindCount = status.behindCount
     command.log(formatSectionLabel('Source status'))
     command.log(formatFieldValue(behindCount === undefined
       ? 'Remote updates are available.'
@@ -227,10 +245,12 @@ async function runUpdateFlow(command: Command): Promise<FlowOutcome> {
     if (!shouldPull) return 'after-prompt'
 
     const pullOutput = await withSpinner('Pulling latest source changes', () => pullLatest(selectedInstall.sourceRepo))
+    // Other pending installs from this source can now preview the pulled content.
+    statusByRepo.delete(selectedInstall.sourceRepo)
     if (pullOutput) command.log(pullOutput)
   }
 
-  return previewAndSyncInstall(command, selectedInstall, storedConfig, 'update')
+  return previewAndSyncInstall(command, selectedInstall, storedConfig, 'update', () => pending.delete(selectedRoot))
 }
 
 async function runLocalRefreshFlow(command: Command): Promise<FlowOutcome> {
@@ -276,7 +296,8 @@ async function previewAndSyncInstall(
   command: Command,
   selectedInstall: CentralizedInstall,
   storedConfig: Awaited<ReturnType<typeof readStoredCentralizeConfig>>,
-  action: 'update' | 'refresh'
+  action: 'update' | 'refresh',
+  markComplete?: () => void
 ): Promise<Exclude<FlowOutcome, 'no-chooser'>> {
   const usesLegacyRefreshCompat = action === 'update' && Boolean(!storedConfig.mode && storedConfig.installType)
   let standaloneSource: StandaloneSourceChoice | undefined
@@ -313,6 +334,7 @@ async function previewAndSyncInstall(
     command.log(formatSuccess(action === 'refresh'
       ? 'Centralized install matches local source. No upstream check was performed.'
       : 'Source repo checked. Centralized install unchanged.'))
+    markComplete?.()
     return 'after-output'
   }
 
@@ -335,6 +357,7 @@ async function previewAndSyncInstall(
   printLines(command.log.bind(command), formatSyncSummary(selectedInstall, finalPreview, diff))
 
   const verification = await withSpinner('Verifying centralized install', () => verifyInstallContentMatchesSource(selectedInstall.installedRoot))
+  if (verification.ok) markComplete?.()
   command.log(
     verification.ok
       ? formatSuccess('Centralized copy matches local source repo.')
@@ -569,8 +592,9 @@ export default class CentralizeSkills extends Command {
       const attempt = mode === 'add' ? runAddFlow
         : mode === 'refresh' ? runLocalRefreshFlow
         : mode === 'remove' ? runRemoveFlow
-        : runUpdateFlow
-      await runFlowLoop(this, attempt)
+        : undefined
+      if (attempt) await runFlowLoop(this, attempt)
+      else await runUpdateFlow(this)
     } catch (error) {
       if (error instanceof PromptCancelled) {
         this.log(getCancelMessage())
