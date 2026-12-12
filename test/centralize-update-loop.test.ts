@@ -35,6 +35,8 @@ async function runInstallScenario(input: {
   dirtySource?: boolean
   noInstalls?: boolean
   remoteUpdate?: boolean
+  secondInstall?: 'shared-source' | 'distinct-source'
+  runAgain?: boolean
   ambiguousSource?: boolean
   backAnswers: BackAnswer[]
 }) {
@@ -42,29 +44,40 @@ async function runInstallScenario(input: {
   const name = input.mode === 'refresh' ? 'pipeline' : 'agent-skills'
   const installRoot = join(root, name)
   const sourceRepo = '/repo/vercel-labs/agent-skills'
+  const secondRoot = join(root, 'second-install')
+  const secondRepo = input.secondInstall === 'shared-source' ? sourceRepo : '/repo/second'
   const mode = input.ambiguousSource ? 'single-skill-direct-install' : 'multi-skill-bundle-with-symlinks'
   const installedSkills = input.installedSkills ?? ['vercel-a']
   const previewSkills = input.previewSkills ?? (input.ambiguousSource ? installedSkills : ['vercel-a', 'vercel-b'])
   const backAnswers = [...input.backAnswers]
 
-  await mkdir(installRoot, {recursive: true})
-  await writeFile(
-    join(installRoot, '.centralize-config.json'),
-    JSON.stringify({
-      mode,
-      sourceRepo,
-      bundleName: name,
-      prefix: 'vercel-',
-      installedSkills
-    })
-  )
+  const installs = [{
+    kind: input.ambiguousSource ? 'standalone' : 'bundle',
+    mode, name, prefix: 'vercel-', sourceRepo, installedRoot: installRoot
+  }]
+  if (input.secondInstall) {
+    installs.push({...installs[0], name: 'second-install', sourceRepo: secondRepo, installedRoot: secondRoot})
+  }
+  for (const install of installs) {
+    await mkdir(install.installedRoot, {recursive: true})
+    await writeFile(
+      join(install.installedRoot, '.centralize-config.json'),
+      JSON.stringify({
+        mode,
+        sourceRepo: install.sourceRepo,
+        bundleName: install.name,
+        prefix: 'vercel-',
+        installedSkills
+      })
+    )
+  }
 
   const logs: string[] = []
   const logsAtBack: string[][] = []
   let previewAtConfirmation: string[] = []
-  const promptSelect = vi.fn(async (message: string, _choices?: Array<{name: string; value: string}>) => {
+  const promptSelect = vi.fn(async (message: string, choices?: Array<{name: string; value: string}>) => {
     if (message === MODE_PROMPT) return input.mode ?? 'update'
-    return input.ambiguousSource ? 'skills/vercel-a' : installRoot
+    return input.ambiguousSource ? 'skills/vercel-a' : choices?.[0]?.value ?? installRoot
   })
   const promptSearchSelect = vi.fn(async (message: string, _total?: number, _source?: (term: string) => Array<{name: string; value: string}>) =>
     message === LOCAL_PICKER_PROMPT ? installRoot : installRoot)
@@ -81,7 +94,7 @@ async function runInstallScenario(input: {
     }
     return true
   })
-  const runRefresh = vi.fn(async (_installRoot: string, dryRun: boolean, source?: StandaloneSourceChoice) => {
+  const runRefresh = vi.fn(async (target: string, dryRun: boolean, source?: StandaloneSourceChoice) => {
     if (!dryRun) return ''
     if (input.ambiguousSource && !source) {
       const {AmbiguousStandaloneSourceError} = await import('../src/lib/centralize/discovery.js')
@@ -95,7 +108,7 @@ async function runInstallScenario(input: {
       discoveredSkills: previewSkills,
       installedSkills: previewSkills,
       contentChangedSkills: input.contentChangedSkills ?? [],
-      publishedTo: input.differentTarget ? join(root, 'other') : installRoot
+      publishedTo: input.differentTarget ? join(root, 'other') : target
     })
   })
 
@@ -123,18 +136,11 @@ async function runInstallScenario(input: {
       ...actual,
       resolveCentralizedSourceRepo: input.missingSource
         ? vi.fn().mockRejectedValue(new Error('source repo is missing'))
-        : vi.fn().mockResolvedValue('/repo/vercel-labs/agent-skills')
+        : vi.fn(async (target: string) => target === secondRoot ? secondRepo : sourceRepo)
     }
   })
   vi.doMock('../src/lib/centralize/scripts.js', () => ({
-    listCentralizedInstalls: vi.fn().mockResolvedValue(input.noInstalls ? [] : [{
-      kind: input.ambiguousSource ? 'standalone' : 'bundle',
-      mode,
-      name,
-      prefix: 'vercel-',
-      sourceRepo,
-      installedRoot: installRoot
-    }]),
+    listCentralizedInstalls: vi.fn().mockResolvedValue(input.noInstalls ? [] : installs),
     inspectUpstreamStatus,
     parsePublishPreview: (output: string) => JSON.parse(output),
     pullLatest,
@@ -164,8 +170,9 @@ async function runInstallScenario(input: {
     })
 
     await command.run()
+    if (input.runAgain) await command.run()
 
-    return {logs, logsAtBack, previewAtConfirmation, installRoot, promptSelect, promptSearchSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest, verifyInstallContentMatchesSource}
+    return {logs, logsAtBack, previewAtConfirmation, installRoot, secondRoot, promptSelect, promptSearchSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest, verifyInstallContentMatchesSource}
   } finally {
     await rm(root, {recursive: true, force: true})
   }
@@ -278,13 +285,19 @@ describe('centralize refresh from local source', () => {
 })
 
 describe('centralize update loop', () => {
-  it('returns to the install picker after a sync when yes is answered', async () => {
-    const {logs, promptSelect, promptConfirm, runRefresh} = await runInstallScenario({backAnswers: [true, false]})
+  it.each(['distinct-source', 'shared-source'] as const)('returns to the remaining install without rechecking (%s)', async secondInstall => {
+    const {logs, installRoot, secondRoot, promptSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest} =
+      await runInstallScenario({secondInstall, backAnswers: [true, false]})
 
-    expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(2)
+    expect(promptSelect.mock.calls.filter(([message]) => message === PICKER_PROMPT)
+      .map(([, choices]) => choices?.map(choice => choice.value))).toEqual([[installRoot, secondRoot], [secondRoot]])
+    expect(inspectUpstreamStatus.mock.calls).toEqual(secondInstall === 'shared-source'
+      ? [['/repo/vercel-labs/agent-skills']]
+      : [['/repo/vercel-labs/agent-skills'], ['/repo/second']])
+    expect(pullLatest).toHaveBeenCalledTimes(secondInstall === 'shared-source' ? 1 : 2)
     expect(callsWith(promptSelect, MODE_PROMPT)).toBe(1)
     expect(callsWith(promptConfirm, BACK_PROMPT)).toBe(2)
-    expect(runRefresh).toHaveBeenCalledWith(expect.any(String), false)
+    expect(runRefresh).toHaveBeenCalledWith(secondRoot, false)
     expect(logs.filter(line => line.includes('Sync complete'))).toHaveLength(2)
     expect(logs.filter(line => line.trim() === 'Goodbye.')).toHaveLength(1)
     expect(logs.at(-1)).toBe('\nGoodbye.')
@@ -299,12 +312,15 @@ describe('centralize update loop', () => {
     expect(logs.filter(line => line.includes('Sync complete'))).toHaveLength(1)
   })
 
-  it('offers the prompt after a declined update', async () => {
-    const {promptSelect, promptConfirm, runRefresh} = await runInstallScenario({proceed: false, backAnswers: [false]})
+  it('keeps a declined update available without checking or pulling again', async () => {
+    const {installRoot, promptSelect, promptConfirm, runRefresh, inspectUpstreamStatus, pullLatest} =
+      await runInstallScenario({proceed: false, backAnswers: [true, false]})
 
-    expect(callsWith(promptConfirm, BACK_PROMPT)).toBe(1)
-    expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(1)
-    expect(runRefresh).toHaveBeenCalledTimes(1)
+    expect(callsWith(promptConfirm, BACK_PROMPT)).toBe(2)
+    expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(2)
+    expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, true]])
+    expect(inspectUpstreamStatus).toHaveBeenCalledTimes(1)
+    expect(pullLatest).toHaveBeenCalledTimes(1)
   })
 
   it('offers the prompt after an unchanged check', async () => {
@@ -339,13 +355,10 @@ describe('centralize update loop', () => {
       await runInstallScenario({remoteUpdate: true, backAnswers: [true, false]})
 
     expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(1)
-    expect(inspectUpstreamStatus.mock.calls).toEqual([
-      ['/repo/vercel-labs/agent-skills'],
-      ['/repo/vercel-labs/agent-skills']
-    ])
+    expect(inspectUpstreamStatus.mock.calls).toEqual([['/repo/vercel-labs/agent-skills']])
     expect(inspectUpstreamStatus.mock.invocationCallOrder[0]).toBeLessThan(promptSelect.mock.invocationCallOrder[1])
     expect(logs).toContain('Remote updates are available (1 commit behind).')
-    expect(logs).toContain('No upstream updates were confirmed.')
+    expect(logs).toContain('No pending updates remain.')
     expect(promptConfirm.mock.calls).toEqual([
       ['Pull latest changes from the source repo before previewing centralized changes?'],
       [PROCEED_PROMPT],
@@ -355,6 +368,16 @@ describe('centralize update loop', () => {
     expect(promptConfirm.mock.invocationCallOrder[0]).toBeLessThan(pullLatest.mock.invocationCallOrder[0])
     expect(pullLatest.mock.invocationCallOrder[0]).toBeLessThan(runRefresh.mock.invocationCallOrder[0])
     expect(runRefresh.mock.calls).toEqual([[installRoot, true], [installRoot, false]])
+  })
+
+  it('checks upstream again when starting a fresh update flow', async () => {
+    const {logs, inspectUpstreamStatus, promptSelect} =
+      await runInstallScenario({remoteUpdate: true, runAgain: true, backAnswers: [false]})
+
+    expect(inspectUpstreamStatus).toHaveBeenCalledTimes(2)
+    expect(callsWith(promptSelect, MODE_PROMPT)).toBe(2)
+    expect(callsWith(promptSelect, PICKER_PROMPT)).toBe(1)
+    expect(logs).toContain('No upstream updates were confirmed.')
   })
 
   it('does not ask when there are no installs to list', async () => {
