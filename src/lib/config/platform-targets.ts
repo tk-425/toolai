@@ -6,6 +6,7 @@ export interface PlatformTargetEntry {
   label: string
   path: string
   resolvedPath: string
+  agentFile?: string
   delivery?: 'antigravity-copy'
 }
 
@@ -52,11 +53,16 @@ export async function buildPlatformTargets(
     return targets
   }
 
-  return platforms.map(platform => ({
-    label: platform.label,
-    path: `${platform.base}/${suffix}`,
-    resolvedPath: `${platform.base}/${suffix}`
-  }))
+  return platforms.map(platform => {
+    const agentFile = kind === 'agents' ? platform.agentFile : undefined
+    const targetPath = `${platform.base}/${agentFile ?? suffix}`
+    return {
+      label: platform.label,
+      path: targetPath,
+      resolvedPath: targetPath,
+      ...(agentFile ? {agentFile} : {})
+    }
+  })
 }
 
 export async function getSkillTargets(scope: Scope, operation: Operation): Promise<PlatformTargetEntry[]> {

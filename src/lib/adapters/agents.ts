@@ -1,4 +1,4 @@
-import {getAgentTargets} from '../config/platform-targets.js'
+import {getAgentTargets, type PlatformTargetEntry} from '../config/platform-targets.js'
 import {getConfiguredAgentsRoot} from '../config/toolai-config.js'
 import {ensureSymlink, removeSymlinkOnly} from '../fs/symlinks.js'
 import path from 'node:path'
@@ -10,16 +10,18 @@ export function toAgentName(filename: string): string {
   return filename.replace(/\.md$/, '')
 }
 
-async function countLinked(targetPaths: string[], agentName: string): Promise<number> {
-  let count = 0
-  const candidateFile = `${agentName}.md`
-  for (const target of targetPaths) {
-    const candidate = path.join(target, candidateFile)
-    if (await pathIsSymlink(candidate)) {
-      count += 1
-    }
+function getAgentLinks(target: PlatformTargetEntry, items: string[]): Array<{item: string; destination: string}> {
+  const root = resolvePath(target.resolvedPath)
+  if (target.agentFile) {
+    return items.length === 1 && `${items[0]}.md` === target.agentFile
+      ? [{item: items[0], destination: root}]
+      : []
   }
-  return count
+  return items.map(item => ({item, destination: path.join(root, `${item}.md`)}))
+}
+
+async function countLinked(links: ReturnType<typeof getAgentLinks>): Promise<number> {
+  return (await Promise.all(links.map(link => pathIsSymlink(link.destination)))).filter(Boolean).length
 }
 
 async function readAgentNames() {
@@ -40,18 +42,17 @@ export function createAgentsAdapter(log: (line: string) => void) {
     async discoverItems(scope: Scope, operation: Operation): Promise<DiscoveredItem[]> {
       log(`discover agents ${scope} ${operation}`)
       const targetEntries = await getAgentTargets(scope)
-      const targetPaths = targetEntries.map(entry => resolvePath(entry.resolvedPath))
-      const totalTargets = targetPaths.length || 1
 
       const agentNames = await readAgentNames()
       const entries: DiscoveredItem[] = []
 
       for (const name of agentNames) {
-        const linkedCount = await countLinked(targetPaths, name)
+        const links = targetEntries.flatMap(target => getAgentLinks(target, [name]))
+        const linkedCount = await countLinked(links)
         if (operation === 'remove' && linkedCount === 0) continue
         entries.push({
           name,
-          marker: getLinkMarker(linkedCount, totalTargets)
+          marker: getLinkMarker(linkedCount, links.length)
         })
       }
 
@@ -61,44 +62,35 @@ export function createAgentsAdapter(log: (line: string) => void) {
 
     async discoverTargets(scope: Scope, operation: Operation, selectedItems: string[]): Promise<TargetEntry[]> {
       log(`discover agent targets ${scope} ${operation}`)
-      const entries = (await getAgentTargets(scope)).map(entry => ({
-        name: entry.label,
-        path: entry.path,
-        resolved: resolvePath(entry.resolvedPath)
-      }))
-
+      const entries = await getAgentTargets(scope)
       const result: TargetEntry[] = []
       for (const entry of entries) {
-        const linkedCount = selectedItems.length
-          ? (await Promise.all(selectedItems.map(item => pathIsSymlink(path.join(entry.resolved, `${item}.md`)))))
-              .filter(Boolean).length
-          : 0
+        const links = getAgentLinks(entry, selectedItems)
+        if (entry.agentFile && links.length === 0) continue
+        const linkedCount = await countLinked(links)
         if (!targetVisible(operation, linkedCount)) continue
         result.push({
-          name: entry.name,
+          name: entry.label,
           path: entry.path,
-          marker: getLinkMarker(linkedCount, selectedItems.length || 1),
-          detail: selectedItems.length ? `linked ${linkedCount}/${selectedItems.length}` : undefined
+          marker: getLinkMarker(linkedCount, links.length),
+          detail: links.length ? `linked ${linkedCount}/${links.length}` : undefined
         })
       }
-
       return result
     },
 
     async apply(scope: Scope, operation: Operation, selectedItems: string[], selectedTargets: string[]): Promise<string[]> {
       log(`apply agent changes ${scope} ${operation}`)
-      const targetsByName = new Map<string, string>((await getAgentTargets(scope)).map(entry => [entry.label, entry.resolvedPath]))
+      const targetsByName = new Map((await getAgentTargets(scope)).map(entry => [entry.label, entry]))
       const lines: string[] = []
       for (const targetName of selectedTargets) {
-        const targetPath = targetsByName.get(targetName)
-        if (!targetPath) continue
-        const resolvedTarget = resolvePath(targetPath)
-        for (const item of selectedItems) {
-          const linkTarget = path.join(resolvedTarget, `${item}.md`)
+        const target = targetsByName.get(targetName)
+        if (!target) continue
+        for (const {item, destination} of getAgentLinks(target, selectedItems)) {
           const source = path.join(resolvePath(await getConfiguredAgentsRoot()), `${item}.md`)
           if (operation === 'add') {
             try {
-              const result = await ensureSymlink(source, linkTarget)
+              const result = await ensureSymlink(source, destination)
               lines.push(`[${targetName}] ${item}: ${result}`)
             } catch (error) {
               lines.push(
@@ -106,7 +98,7 @@ export function createAgentsAdapter(log: (line: string) => void) {
               )
             }
           } else {
-            const removed = await removeSymlinkOnly(linkTarget)
+            const removed = await removeSymlinkOnly(destination)
             lines.push(`[${targetName}] ${item}: ${removed ? 'removed' : 'not found or not a symlink'}`)
           }
         }

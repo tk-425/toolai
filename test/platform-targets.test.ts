@@ -36,6 +36,24 @@ describe('platform targets', () => {
     expect(agents).toContainEqual({label: 'Grok', path: '~/.grok/agents', resolvedPath: '~/.grok/agents'})
   })
 
+  it('uses Freehand’s default global skill directory and single instructions file only in Global scope', async () => {
+    for (const operation of ['add', 'remove'] as const) {
+      const skills = await buildPlatformTargets('global', 'skills', DEFAULT_PLATFORM_CONFIG, undefined, '/repo', operation)
+      expect(skills).toContainEqual({
+        label: 'Freehand', path: '~/.freehand/skills', resolvedPath: '~/.freehand/skills'
+      })
+      const agents = await buildPlatformTargets('global', 'agents', DEFAULT_PLATFORM_CONFIG, undefined, '/repo', operation)
+      expect(agents).toContainEqual({
+        label: 'Freehand', path: '~/.freehand/AGENTS.md', resolvedPath: '~/.freehand/AGENTS.md', agentFile: 'AGENTS.md'
+      })
+    }
+
+    for (const kind of ['skills', 'agents'] as const) {
+      const project = await buildPlatformTargets('project', kind, DEFAULT_PLATFORM_CONFIG, undefined, '/repo')
+      expect(project.some(target => target.label === 'Freehand')).toBe(false)
+    }
+  })
+
   it('always returns the full built-in project target set and excludes custom platforms', async () => {
     await expect(buildPlatformTargets('project', 'skills', [
       {label: 'Claude Code', base: '~/.claude'},

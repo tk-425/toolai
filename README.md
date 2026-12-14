@@ -34,11 +34,11 @@ After linking, the `toolai` command is available globally.
 
 `toolai` treats platforms in two groups:
 
-- **Built-in platforms** — Claude Code, Codex, Gemini, Cursor, Agents, OpenCode, Qwen, Grok, Pi, and OMP
+- **Built-in platforms** — Claude Code, Codex, Gemini, Cursor, Agents, OpenCode, Qwen, Grok, Pi, OMP, and Freehand
 - **Custom global platforms** — user-managed entries stored in `~/.toolai/config.yaml`
 
 Scope rules:
-- **Project scope** uses built-in platforms only
+- **Project scope** uses the built-in project targets (Freehand is Global only)
 - **Global scope** uses built-in platforms plus any configured custom global platforms
 - **Custom platforms are global-only** and do not participate in project scope
 
@@ -70,6 +70,7 @@ Built-in platforms remain managed by the CLI defaults:
 - Grok
 - Pi
 - OMP
+- Freehand (Global only)
 
 Custom global platforms are stored in `~/.toolai/config.yaml` and layered on top of those defaults.
 
@@ -141,13 +142,16 @@ Global targets come from the merged platform config:
 - built-in defaults from the CLI
 - plus any custom global platforms stored in `~/.toolai/config.yaml`
 
+Choose **Freehand** in Global scope to link skills into `~/.freehand/skills/`.
+
 Custom platforms are not available in project scope.
 
 ### `toolai link agents`
 
 Same interactive flow as `link skills`, but for agent `.md` files between your configured central agents location and agent directories.
 
-Targets mirror the skill targets (`.claude/agents`, `.codex/agents`, `.grok/agents`, etc.).
+Most targets mirror the skill targets (`.claude/agents`, `.codex/agents`, `.grok/agents`, etc.).
+Freehand reads one global instructions file instead of an `agents/` directory. Select only `AGENTS.md` from your central agents store, then choose **Freehand** in Global scope to link it to `~/.freehand/AGENTS.md`. Add does not overwrite a regular file, and Remove only offers Freehand when that path is a symlink. These are Freehand’s default paths; toolai does not follow `FREEHAND_HOME` overrides.
 Like `link skills`, the flow exits early with a message when there are no selectable items for the chosen scope and operation.
 Project-scope agent targets are also anchored to the directory where you run `toolai`, and the full built-in target set is available even before those folders exist on disk.
 Long lists also show arrow-key guidance when the prompt is scrollable.
