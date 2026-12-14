@@ -6,6 +6,7 @@ import {resolvePath} from '../fs/path-helpers.js'
 export interface ToolaiPlatformConfig {
   label: string
   base: string
+  agentFile?: string
 }
 
 export interface ToolaiConfig {
@@ -46,7 +47,8 @@ export const DEFAULT_PLATFORM_CONFIG: ToolaiPlatformConfig[] = [
   {label: 'Qwen', base: '~/.qwen'},
   {label: 'Grok', base: '~/.grok'},
   {label: 'Pi', base: '~/.pi/agent'},
-  {label: 'OMP', base: '~/.omp/agent'}
+  {label: 'OMP', base: '~/.omp/agent'},
+  {label: 'Freehand', base: '~/.freehand', agentFile: 'AGENTS.md'}
 ]
 
 export const DEFAULT_PLATFORM_LABELS = new Set(DEFAULT_PLATFORM_CONFIG.map(platform => platform.label))
